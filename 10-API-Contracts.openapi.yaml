@@ -1,0 +1,3196 @@
+openapi: 3.0.3
+info:
+  title: HR-Suite 360 Feedback Platform API
+  version: 1.0.0
+  description: |
+    REST API for the HR-Suite 360 Feedback Platform.
+    Single-tenant, modular monolith. 78 endpoints across 11 modules.
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Local development
+
+tags:
+  - name: Auth
+    description: Email OTP authentication, JWT token management
+  - name: Employees
+    description: Employee CRUD, bulk import, role assignment
+  - name: Lookups
+    description: Departments, locations, designations, groups, org hierarchy
+  - name: RBAC
+    description: Role and permission management
+  - name: Competencies
+    description: Competency master data
+  - name: Rating Scales
+    description: Rating scale master data
+  - name: Question Templates
+    description: Question template management
+  - name: Mapping Templates
+    description: Reviewer mapping template management
+  - name: Cycles
+    description: Cycle creation wizard, state transitions, progress
+  - name: Feedback
+    description: Form filling, drafts, submission, admin overrides
+  - name: HR Review
+    description: Rating adjustments, publish results
+  - name: Dashboard
+    description: Role-wise dashboards, trends, comparisons
+  - name: Reports
+    description: PDF and CSV export
+  - name: Health
+    description: Liveness and readiness probes
+
+# ──────────────────────────────────────────────
+# PATHS
+# ──────────────────────────────────────────────
+paths:
+  # ── Auth ───────────────────────────────────
+  /auth/otp/request:
+    post:
+      tags: [Auth]
+      summary: Request OTP
+      description: Send a 6-digit OTP to the employee's email. Rate limited to 5/email/hour.
+      operationId: requestOTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OTPRequestBody'
+      responses:
+        '200':
+          description: OTP sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OTPRequestResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /auth/otp/verify:
+    post:
+      tags: [Auth]
+      summary: Verify OTP
+      description: Verify OTP and receive JWT tokens via httpOnly cookies.
+      operationId: verifyOTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OTPVerifyBody'
+      responses:
+        '200':
+          description: Login successful. Sets access_token and refresh_token cookies.
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OTPVerifyResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Refresh tokens
+      description: Rotate access and refresh tokens. Uses refresh_token cookie.
+      operationId: refreshToken
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Tokens rotated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout
+      description: Revoke refresh token and clear cookies.
+      operationId: logout
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+
+  # ── Employees ──────────────────────────────
+  /employees:
+    get:
+      tags: [Employees]
+      summary: List employees
+      operationId: listEmployees
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/CursorParam'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, inactive, archived, all]
+            default: active
+        - name: department_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: location_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: designation_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: group_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: search
+          in: query
+          schema:
+            type: string
+          description: Search by name, email, or employee_code
+      responses:
+        '200':
+          description: Employee list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/EmployeeListItem'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [Employees]
+      summary: Create employee
+      operationId: createEmployee
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateEmployeeBody'
+      responses:
+        '201':
+          description: Employee created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/EmployeeDetail'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /employees/import:
+    post:
+      tags: [Employees]
+      summary: Bulk import via CSV
+      operationId: bulkImportEmployees
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Import result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkImportResponse'
+
+  /employees/export:
+    get:
+      tags: [Employees]
+      summary: Export employees to CSV
+      operationId: exportEmployees
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, inactive, archived, all]
+      responses:
+        '200':
+          description: CSV file
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+
+  /employees/{employeeID}:
+    parameters:
+      - $ref: '#/components/parameters/EmployeeIDParam'
+
+    get:
+      tags: [Employees]
+      summary: Get employee detail
+      operationId: getEmployee
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Employee detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/EmployeeDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Employees]
+      summary: Update employee
+      operationId: updateEmployee
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEmployeeBody'
+      responses:
+        '200':
+          description: Employee updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/EmployeeDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /employees/{employeeID}/deactivate:
+    post:
+      tags: [Employees]
+      summary: Deactivate employee
+      operationId: deactivateEmployee
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EmployeeIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionBody'
+      responses:
+        '200':
+          description: Employee deactivated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeactivateResponse'
+
+  /employees/{employeeID}/reactivate:
+    post:
+      tags: [Employees]
+      summary: Reactivate employee
+      operationId: reactivateEmployee
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EmployeeIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionBody'
+      responses:
+        '200':
+          description: Employee reactivated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/EmployeeDetail'
+
+  /employees/{employeeID}/archive:
+    post:
+      tags: [Employees]
+      summary: Archive employee
+      operationId: archiveEmployee
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EmployeeIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version, reassign_reports_to]
+              properties:
+                version:
+                  type: integer
+                reassign_reports_to:
+                  type: string
+                  format: uuid
+      responses:
+        '200':
+          description: Employee archived
+
+  /employees/{employeeID}/roles:
+    put:
+      tags: [Employees]
+      summary: Assign roles to employee
+      operationId: assignRoles
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EmployeeIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role_ids]
+              properties:
+                role_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                  minItems: 1
+      responses:
+        '200':
+          description: Roles assigned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignRolesResponse'
+
+  # ── Lookups ────────────────────────────────
+  /departments:
+    get:
+      tags: [Lookups]
+      summary: List departments
+      operationId: listDepartments
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Department list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LookupItem'
+
+  /locations:
+    get:
+      tags: [Lookups]
+      summary: List locations
+      operationId: listLocations
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Location list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LookupItem'
+
+  /designations:
+    get:
+      tags: [Lookups]
+      summary: List designations
+      operationId: listDesignations
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Designation list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LookupItem'
+
+  /groups:
+    get:
+      tags: [Lookups]
+      summary: List groups
+      operationId: listGroups
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Group list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GroupItem'
+
+  /org-hierarchy:
+    get:
+      tags: [Lookups]
+      summary: Get org hierarchy tree
+      operationId: getOrgHierarchy
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Org tree
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrgNode'
+
+  /departments/{deptID}/heads:
+    put:
+      tags: [Lookups]
+      summary: Assign department heads
+      operationId: assignDepartmentHeads
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: deptID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [employee_ids]
+              properties:
+                employee_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          description: Heads assigned
+
+  # ── RBAC ───────────────────────────────────
+  /permissions:
+    get:
+      tags: [RBAC]
+      summary: List all permissions grouped by module
+      operationId: listPermissions
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Permissions grouped by module
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermissionsGroupedResponse'
+
+  /roles:
+    get:
+      tags: [RBAC]
+      summary: List roles
+      operationId: listRoles
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Role list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RoleListItem'
+
+    post:
+      tags: [RBAC]
+      summary: Create custom role
+      operationId: createRole
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRoleBody'
+      responses:
+        '201':
+          description: Role created
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /roles/{roleID}:
+    parameters:
+      - name: roleID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    put:
+      tags: [RBAC]
+      summary: Update role
+      operationId: updateRole
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRoleBody'
+      responses:
+        '200':
+          description: Role updated
+        '422':
+          $ref: '#/components/responses/BusinessError'
+
+    delete:
+      tags: [RBAC]
+      summary: Deactivate role
+      operationId: deleteRole
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Role deactivated
+        '422':
+          $ref: '#/components/responses/BusinessError'
+
+  /roles/{roleID}/permissions:
+    put:
+      tags: [RBAC]
+      summary: Bulk replace role permissions
+      operationId: assignPermissions
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: roleID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [permission_ids, version]
+              properties:
+                permission_ids:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                version:
+                  type: integer
+      responses:
+        '200':
+          description: Permissions assigned
+
+  # ── Competencies ───────────────────────────
+  /competencies:
+    get:
+      tags: [Competencies]
+      summary: List competencies
+      operationId: listCompetencies
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: is_active
+          in: query
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Competency list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Competency'
+
+    post:
+      tags: [Competencies]
+      summary: Create competency
+      operationId: createCompetency
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCompetencyBody'
+      responses:
+        '201':
+          description: Competency created
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /competencies/{competencyID}:
+    parameters:
+      - name: competencyID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    put:
+      tags: [Competencies]
+      summary: Update competency
+      operationId: updateCompetency
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCompetencyBody'
+      responses:
+        '200':
+          description: Updated
+
+    delete:
+      tags: [Competencies]
+      summary: Soft delete competency
+      operationId: deleteCompetency
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Deleted
+        '422':
+          $ref: '#/components/responses/BusinessError'
+
+  # ── Rating Scales ──────────────────────────
+  /rating-scales:
+    get:
+      tags: [Rating Scales]
+      summary: List rating scales with options
+      operationId: listRatingScales
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Rating scale list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RatingScale'
+
+    post:
+      tags: [Rating Scales]
+      summary: Create rating scale
+      operationId: createRatingScale
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRatingScaleBody'
+      responses:
+        '201':
+          description: Created
+
+  /rating-scales/{scaleID}:
+    parameters:
+      - name: scaleID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    put:
+      tags: [Rating Scales]
+      summary: Update rating scale
+      operationId: updateRatingScale
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRatingScaleBody'
+      responses:
+        '200':
+          description: Updated
+
+    delete:
+      tags: [Rating Scales]
+      summary: Soft delete rating scale
+      operationId: deleteRatingScale
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Deleted
+
+  # ── Question Templates ─────────────────────
+  /question-templates:
+    get:
+      tags: [Question Templates]
+      summary: List question templates
+      operationId: listQuestionTemplates
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Template list (without nested questions)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/QuestionTemplateListItem'
+
+    post:
+      tags: [Question Templates]
+      summary: Create question template with sets and questions
+      operationId: createQuestionTemplate
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateQuestionTemplateBody'
+      responses:
+        '201':
+          description: Template created
+
+  /question-templates/{templateID}:
+    parameters:
+      - name: templateID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    get:
+      tags: [Question Templates]
+      summary: Get template with all sets and questions
+      operationId: getQuestionTemplate
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Full template detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/QuestionTemplateDetail'
+
+    put:
+      tags: [Question Templates]
+      summary: Update question template
+      operationId: updateQuestionTemplate
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateQuestionTemplateBody'
+      responses:
+        '200':
+          description: Updated
+
+    delete:
+      tags: [Question Templates]
+      summary: Soft delete question template
+      operationId: deleteQuestionTemplate
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Deleted
+
+  # ── Mapping Templates ──────────────────────
+  /mapping-templates:
+    get:
+      tags: [Mapping Templates]
+      summary: List mapping templates
+      operationId: listMappingTemplates
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Template list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MappingTemplateListItem'
+
+    post:
+      tags: [Mapping Templates]
+      summary: Create mapping template
+      operationId: createMappingTemplate
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMappingTemplateBody'
+      responses:
+        '201':
+          description: Created
+
+  /mapping-templates/{templateID}:
+    parameters:
+      - name: templateID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    get:
+      tags: [Mapping Templates]
+      summary: Get mapping template with entries
+      operationId: getMappingTemplate
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Template detail with entries
+
+    put:
+      tags: [Mapping Templates]
+      summary: Update mapping template
+      operationId: updateMappingTemplate
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMappingTemplateBody'
+      responses:
+        '200':
+          description: Updated
+
+    delete:
+      tags: [Mapping Templates]
+      summary: Soft delete mapping template
+      operationId: deleteMappingTemplate
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Deleted
+
+  # ── Cycles ─────────────────────────────────
+  /cycles:
+    get:
+      tags: [Cycles]
+      summary: List cycles
+      operationId: listCycles
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/CursorParam'
+        - name: state
+          in: query
+          description: Comma-separated states
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Cycle list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CycleListItem'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+
+    post:
+      tags: [Cycles]
+      summary: Create cycle (Step 1)
+      operationId: createCycle
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 200
+                description:
+                  type: string
+                  maxLength: 2000
+      responses:
+        '201':
+          description: Cycle created in DRAFT state
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /cycles/{cycleID}:
+    parameters:
+      - $ref: '#/components/parameters/CycleIDParam'
+
+    get:
+      tags: [Cycles]
+      summary: Get full cycle detail
+      operationId: getCycle
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Cycle detail with all wizard data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CycleDetail'
+
+    put:
+      tags: [Cycles]
+      summary: Update cycle metadata (Step 1)
+      operationId: updateCycle
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                version:
+                  type: integer
+      responses:
+        '200':
+          description: Updated
+
+    delete:
+      tags: [Cycles]
+      summary: Delete cycle (DRAFT only)
+      operationId: deleteCycle
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Deleted
+        '422':
+          $ref: '#/components/responses/BusinessError'
+
+  /cycles/{cycleID}/reviewers:
+    put:
+      tags: [Cycles]
+      summary: Update reviewer types (Step 2)
+      operationId: updateCycleReviewers
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateReviewersBody'
+      responses:
+        '200':
+          description: Updated
+
+  /cycles/{cycleID}/questions:
+    put:
+      tags: [Cycles]
+      summary: Set question templates per group (Step 3)
+      operationId: updateCycleQuestions
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCycleQuestionsBody'
+      responses:
+        '200':
+          description: Updated
+
+  /cycles/{cycleID}/timelines:
+    put:
+      tags: [Cycles]
+      summary: Configure timelines and reminders (Step 4)
+      operationId: updateCycleTimelines
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTimelinesBody'
+      responses:
+        '200':
+          description: Updated
+
+  /cycles/{cycleID}/visibility:
+    put:
+      tags: [Cycles]
+      summary: Configure visibility settings (Step 5)
+      operationId: updateCycleVisibility
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateVisibilityBody'
+      responses:
+        '200':
+          description: Updated
+
+  /cycles/{cycleID}/participants:
+    put:
+      tags: [Cycles]
+      summary: Assign employees to cycle (Step 6a)
+      operationId: updateCycleParticipants
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateParticipantsBody'
+      responses:
+        '200':
+          description: Participants assigned
+
+  /cycles/{cycleID}/reviewer-mappings:
+    put:
+      tags: [Cycles]
+      summary: Set reviewer-reviewee assignments (Step 6b)
+      operationId: updateReviewerMappings
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateReviewerMappingsBody'
+      responses:
+        '200':
+          description: Mappings set
+
+  /cycles/{cycleID}/launch:
+    post:
+      tags: [Cycles]
+      summary: Launch cycle (DRAFT → FORM_ACTIVE)
+      operationId: launchCycle
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionBody'
+      responses:
+        '200':
+          description: Cycle launched, forms generated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LaunchResponse'
+        '422':
+          $ref: '#/components/responses/BusinessError'
+
+  /cycles/{cycleID}/close-forms:
+    post:
+      tags: [Cycles]
+      summary: Close forms (FORM_ACTIVE → FORM_CLOSED → HR_REVIEW)
+      operationId: closeFormsCycle
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionBody'
+      responses:
+        '200':
+          description: Forms closed, scores calculating
+
+  /cycles/{cycleID}/progress:
+    get:
+      tags: [Cycles]
+      summary: Get cycle progress dashboard
+      operationId: getCycleProgress
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      responses:
+        '200':
+          description: Progress data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CycleProgressResponse'
+
+  # ── Feedback ───────────────────────────────
+  /feedback/pending:
+    get:
+      tags: [Feedback]
+      summary: Get pending work for current user
+      operationId: getPendingWork
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Pending forms
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PendingWorkResponse'
+
+  /feedback/forms/{formID}:
+    parameters:
+      - name: formID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+
+    get:
+      tags: [Feedback]
+      summary: Load form for filling
+      operationId: getForm
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Form with questions and draft responses
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FormDetailResponse'
+
+  /feedback/forms/{formID}/draft:
+    put:
+      tags: [Feedback]
+      summary: Save draft responses
+      operationId: saveDraft
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: formID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveDraftBody'
+      responses:
+        '200':
+          description: Draft saved
+
+  /feedback/forms/{formID}/submit:
+    post:
+      tags: [Feedback]
+      summary: Submit form (immutable after this)
+      operationId: submitForm
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: formID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitFormBody'
+      responses:
+        '200':
+          description: Form submitted
+        '422':
+          $ref: '#/components/responses/BusinessError'
+
+  /feedback/forms/{formID}/fill-on-behalf:
+    post:
+      tags: [Feedback]
+      summary: Admin fills form on behalf of reviewer
+      operationId: fillOnBehalf
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: formID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FillOnBehalfBody'
+      responses:
+        '200':
+          description: Filled on behalf
+
+  /feedback/forms/{formID}/reopen:
+    post:
+      tags: [Feedback]
+      summary: Reopen a submitted form
+      operationId: reopenForm
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: formID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: New blank form created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReopenResponse'
+
+  # ── HR Review ──────────────────────────────
+  /cycles/{cycleID}/review:
+    get:
+      tags: [HR Review]
+      summary: Get HR Review dashboard
+      operationId: getReviewDashboard
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+        - name: department_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: flagged_only
+          in: query
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/CursorParam'
+      responses:
+        '200':
+          description: Review dashboard data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDashboardResponse'
+
+  /cycles/{cycleID}/review/adjustments:
+    post:
+      tags: [HR Review]
+      summary: Create rating adjustment
+      operationId: createAdjustment
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAdjustmentBody'
+      responses:
+        '201':
+          description: Adjustment created, scores recalculated
+
+  /cycles/{cycleID}/review/adjustments/{adjustmentID}/revert:
+    post:
+      tags: [HR Review]
+      summary: Revert an adjustment
+      operationId: revertAdjustment
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+        - name: adjustmentID
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Adjustment reverted
+
+  /cycles/{cycleID}/publish:
+    post:
+      tags: [HR Review]
+      summary: Publish results (HR_REVIEW → PUBLISHED)
+      operationId: publishResults
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VersionBody'
+      responses:
+        '200':
+          description: Results published, employees notified
+        '422':
+          $ref: '#/components/responses/BusinessError'
+
+  # ── Dashboard ──────────────────────────────
+  /dashboard/own:
+    get:
+      tags: [Dashboard]
+      summary: Own results (IC/TM)
+      operationId: getOwnDashboard
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: cycle_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Own dashboard data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnDashboardResponse'
+
+  /dashboard/team:
+    get:
+      tags: [Dashboard]
+      summary: Team results (TM)
+      operationId: getTeamDashboard
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: cycle_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Team dashboard data
+
+  /dashboard/department:
+    get:
+      tags: [Dashboard]
+      summary: Department results (HOD)
+      operationId: getDepartmentDashboard
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: cycle_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: department_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Department dashboard data
+
+  /dashboard/org:
+    get:
+      tags: [Dashboard]
+      summary: Org-wide results (CXO/Admin)
+      operationId: getOrgDashboard
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: cycle_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: view
+          in: query
+          schema:
+            type: string
+            enum: [numeric, label]
+            default: numeric
+      responses:
+        '200':
+          description: Org dashboard data
+
+  /dashboard/trends:
+    get:
+      tags: [Dashboard]
+      summary: Historical cross-cycle trends
+      operationId: getTrends
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: employee_id
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Trend data across cycles
+
+  /dashboard/compare:
+    get:
+      tags: [Dashboard]
+      summary: Comparison tool
+      operationId: getComparison
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: cycle_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: compare_type
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [individual_vs_dept, team_vs_team, dept_vs_dept, individual_vs_individual, dept_vs_org, cycle_vs_cycle, individual_vs_team, team_vs_dept]
+        - name: entity_a
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: entity_b
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Comparison data
+
+  # ── Reports ────────────────────────────────
+  /reports/pdf/{employeeID}:
+    post:
+      tags: [Reports]
+      summary: Generate PDF report
+      operationId: generatePDF
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EmployeeIDParam'
+        - name: cycle_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: PDF file
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+
+  /reports/csv/{cycleID}:
+    get:
+      tags: [Reports]
+      summary: Export cycle data as CSV
+      operationId: exportCSV
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CycleIDParam'
+        - name: include
+          in: query
+          description: Comma-separated sections (scores, responses, adjustments)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: CSV file
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+
+  # ── Health ─────────────────────────────────
+  /health/live:
+    get:
+      tags: [Health]
+      summary: Liveness probe
+      operationId: healthLive
+      responses:
+        '200':
+          description: Process alive
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+
+  /health/ready:
+    get:
+      tags: [Health]
+      summary: Readiness probe
+      operationId: healthReady
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ready
+                  checks:
+                    type: object
+                    properties:
+                      database:
+                        type: string
+                        example: ok
+        '503':
+          description: Not ready
+
+# ──────────────────────────────────────────────
+# COMPONENTS
+# ──────────────────────────────────────────────
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: access_token
+
+  parameters:
+    LimitParam:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+
+    CursorParam:
+      name: cursor
+      in: query
+      schema:
+        type: string
+      description: Opaque pagination cursor
+
+    EmployeeIDParam:
+      name: employeeID
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+    CycleIDParam:
+      name: cycleID
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    ValidationError:
+      description: Validation error (VAL_2xxx)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Unauthorized:
+      description: Authentication required or failed (AUTH_1xxx)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Forbidden:
+      description: Insufficient permission (AUTH_1007)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    NotFound:
+      description: Resource not found (BIZ_3001)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    Conflict:
+      description: Duplicate or version conflict (BIZ_3002, BIZ_3004)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    BusinessError:
+      description: Business rule violation (BIZ_3xxx)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+    RateLimited:
+      description: Rate limit exceeded (AUTH_1002)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    # ── Common ─────────────────────────────
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message, trace_id]
+          properties:
+            code:
+              type: string
+              example: VAL_2001
+            message:
+              type: string
+              example: Required field missing
+            details:
+              type: object
+              additionalProperties:
+                type: string
+            trace_id:
+              type: string
+              format: uuid
+
+    Pagination:
+      type: object
+      properties:
+        next_cursor:
+          type: string
+          nullable: true
+        has_more:
+          type: boolean
+        total_count:
+          type: integer
+
+    MessageResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            message:
+              type: string
+
+    VersionBody:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: integer
+
+    IdNameRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+
+    # ── Auth ───────────────────────────────
+    OTPRequestBody:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+
+    OTPRequestResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            message:
+              type: string
+            expires_in:
+              type: integer
+              description: Seconds until OTP expires
+
+    OTPVerifyBody:
+      type: object
+      required: [email, otp]
+      properties:
+        email:
+          type: string
+          format: email
+        otp:
+          type: string
+          minLength: 6
+          maxLength: 6
+
+    OTPVerifyResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            employee:
+              type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                employee_code:
+                  type: string
+                full_name:
+                  type: string
+                email:
+                  type: string
+                group:
+                  type: string
+                roles:
+                  type: array
+                  items:
+                    type: string
+                permissions:
+                  type: array
+                  items:
+                    type: string
+
+    # ── Employee ───────────────────────────
+    EmployeeListItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        employee_code:
+          type: string
+        full_name:
+          type: string
+        email:
+          type: string
+        department:
+          $ref: '#/components/schemas/LookupRef'
+        location:
+          $ref: '#/components/schemas/LookupRef'
+        designation:
+          $ref: '#/components/schemas/LookupRef'
+        group:
+          $ref: '#/components/schemas/GroupRef'
+        reporting_manager:
+          $ref: '#/components/schemas/IdNameRef'
+        roles:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum: [active, inactive, archived]
+        date_of_joining:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    EmployeeDetail:
+      allOf:
+        - $ref: '#/components/schemas/EmployeeListItem'
+        - type: object
+          properties:
+            direct_reports_count:
+              type: integer
+            version:
+              type: integer
+            updated_at:
+              type: string
+              format: date-time
+            created_by:
+              $ref: '#/components/schemas/IdNameRef'
+            updated_by:
+              $ref: '#/components/schemas/IdNameRef'
+
+    CreateEmployeeBody:
+      type: object
+      required: [employee_code, full_name, email, department_id, location_id, designation_id, group_id, date_of_joining, role_ids]
+      properties:
+        employee_code:
+          type: string
+        full_name:
+          type: string
+          maxLength: 200
+        email:
+          type: string
+          format: email
+        department_id:
+          type: string
+          format: uuid
+        location_id:
+          type: string
+          format: uuid
+        designation_id:
+          type: string
+          format: uuid
+        group_id:
+          type: string
+          format: uuid
+        reporting_manager_id:
+          type: string
+          format: uuid
+        date_of_joining:
+          type: string
+          format: date
+        role_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+
+    UpdateEmployeeBody:
+      type: object
+      required: [version]
+      properties:
+        full_name:
+          type: string
+        email:
+          type: string
+          format: email
+        department_id:
+          type: string
+          format: uuid
+        location_id:
+          type: string
+          format: uuid
+        designation_id:
+          type: string
+          format: uuid
+        group_id:
+          type: string
+          format: uuid
+        reporting_manager_id:
+          type: string
+          format: uuid
+        date_of_joining:
+          type: string
+          format: date
+        version:
+          type: integer
+
+    DeactivateResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            status:
+              type: string
+            warnings:
+              type: array
+              items:
+                type: string
+
+    BulkImportResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            total_rows:
+              type: integer
+            created:
+              type: integer
+            skipped:
+              type: integer
+            errors:
+              type: integer
+            error_details:
+              type: array
+              items:
+                type: object
+                properties:
+                  row:
+                    type: integer
+                  field:
+                    type: string
+                  error:
+                    type: string
+
+    AssignRolesResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            employee_id:
+              type: string
+              format: uuid
+            roles:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+
+    # ── Lookups ────────────────────────────
+    LookupItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        code:
+          type: string
+        is_active:
+          type: boolean
+
+    LookupRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    GroupItem:
+      allOf:
+        - $ref: '#/components/schemas/LookupItem'
+        - type: object
+          properties:
+            is_system:
+              type: boolean
+
+    GroupRef:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        code:
+          type: string
+
+    OrgNode:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        designation:
+          type: string
+        group:
+          type: string
+        direct_reports:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrgNode'
+
+    # ── RBAC ───────────────────────────────
+    PermissionsGroupedResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              module:
+                type: string
+              permissions:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    action:
+                      type: string
+                    description:
+                      type: string
+
+    RoleListItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        is_system:
+          type: boolean
+        is_active:
+          type: boolean
+        permission_count:
+          type: integer
+        employee_count:
+          type: integer
+
+    CreateRoleBody:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        permission_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    UpdateRoleBody:
+      type: object
+      required: [version]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        version:
+          type: integer
+
+    # ── Masters ────────────────────────────
+    Competency:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        code:
+          type: string
+        description:
+          type: string
+        is_active:
+          type: boolean
+        in_use:
+          type: boolean
+
+    CreateCompetencyBody:
+      type: object
+      required: [name, code]
+      properties:
+        name:
+          type: string
+        code:
+          type: string
+        description:
+          type: string
+
+    UpdateCompetencyBody:
+      type: object
+      required: [version]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        is_active:
+          type: boolean
+        version:
+          type: integer
+
+    RatingScale:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        is_default:
+          type: boolean
+        is_active:
+          type: boolean
+        in_use:
+          type: boolean
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/RatingScaleOption'
+
+    RatingScaleOption:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        numeric_value:
+          type: integer
+        label:
+          type: string
+        description:
+          type: string
+        color_hex:
+          type: string
+        sort_order:
+          type: integer
+
+    CreateRatingScaleBody:
+      type: object
+      required: [name, options]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        is_default:
+          type: boolean
+        options:
+          type: array
+          minItems: 2
+          maxItems: 10
+          items:
+            type: object
+            required: [numeric_value, label, sort_order]
+            properties:
+              numeric_value:
+                type: integer
+              label:
+                type: string
+              description:
+                type: string
+              color_hex:
+                type: string
+              sort_order:
+                type: integer
+
+    UpdateRatingScaleBody:
+      allOf:
+        - $ref: '#/components/schemas/CreateRatingScaleBody'
+        - type: object
+          required: [version]
+          properties:
+            version:
+              type: integer
+
+    QuestionTemplateListItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        rating_scale:
+          $ref: '#/components/schemas/LookupRef'
+        set_count:
+          type: integer
+        total_questions:
+          type: integer
+        is_active:
+          type: boolean
+        in_use:
+          type: boolean
+
+    QuestionTemplateDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        rating_scale:
+          $ref: '#/components/schemas/RatingScale'
+        sets:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              group:
+                $ref: '#/components/schemas/GroupRef'
+              questions:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Question'
+        version:
+          type: integer
+
+    Question:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        competency:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            code:
+              type: string
+        question_text:
+          type: string
+        sort_order:
+          type: integer
+        is_required:
+          type: boolean
+        comment_enabled:
+          type: boolean
+        is_active:
+          type: boolean
+
+    CreateQuestionTemplateBody:
+      type: object
+      required: [name, rating_scale_id, sets]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        rating_scale_id:
+          type: string
+          format: uuid
+        sets:
+          type: array
+          items:
+            type: object
+            required: [group_code, questions]
+            properties:
+              group_code:
+                type: string
+              questions:
+                type: array
+                items:
+                  type: object
+                  required: [competency_id, question_text, sort_order]
+                  properties:
+                    competency_id:
+                      type: string
+                      format: uuid
+                    question_text:
+                      type: string
+                    sort_order:
+                      type: integer
+                    is_required:
+                      type: boolean
+                      default: true
+                    comment_enabled:
+                      type: boolean
+                      default: true
+
+    UpdateQuestionTemplateBody:
+      allOf:
+        - $ref: '#/components/schemas/CreateQuestionTemplateBody'
+        - type: object
+          required: [version]
+          properties:
+            version:
+              type: integer
+
+    MappingTemplateListItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        entry_count:
+          type: integer
+        is_active:
+          type: boolean
+
+    CreateMappingTemplateBody:
+      type: object
+      required: [name, entries]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        entries:
+          type: array
+          items:
+            type: object
+            required: [employee_id, reviewer_id, reviewer_type]
+            properties:
+              employee_id:
+                type: string
+                format: uuid
+              reviewer_id:
+                type: string
+                format: uuid
+              reviewer_type:
+                type: string
+
+    UpdateMappingTemplateBody:
+      allOf:
+        - $ref: '#/components/schemas/CreateMappingTemplateBody'
+        - type: object
+          required: [version]
+          properties:
+            version:
+              type: integer
+
+    # ── Cycles ─────────────────────────────
+    CycleListItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        state:
+          type: string
+          enum: [draft, launched, form_active, form_closed, hr_review, published]
+        participant_count:
+          type: integer
+        form_completion:
+          type: object
+          properties:
+            total:
+              type: integer
+            submitted:
+              type: integer
+            pending:
+              type: integer
+        launch_date:
+          type: string
+          format: date-time
+          nullable: true
+        form_deadline:
+          type: string
+          format: date-time
+          nullable: true
+        created_by:
+          $ref: '#/components/schemas/IdNameRef'
+        created_at:
+          type: string
+          format: date-time
+
+    CycleDetail:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        state:
+          type: string
+        reviewer_types_config:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewerTypeConfig'
+        timeline:
+          $ref: '#/components/schemas/TimelineConfig'
+        question_sets:
+          type: array
+          items:
+            $ref: '#/components/schemas/CycleQuestionSet'
+        visibility_config:
+          type: object
+        participant_count:
+          type: integer
+        reviewer_mapping_count:
+          type: integer
+        wizard_completion:
+          type: object
+          properties:
+            step_1_cycle:
+              type: boolean
+            step_2_reviewers:
+              type: boolean
+            step_3_questions:
+              type: boolean
+            step_4_timelines:
+              type: boolean
+            step_5_visibility:
+              type: boolean
+            step_6_participants:
+              type: boolean
+        version:
+          type: integer
+
+    ReviewerTypeConfig:
+      type: object
+      properties:
+        type:
+          type: string
+        category:
+          type: string
+        is_selected:
+          type: boolean
+        nomination:
+          type: object
+          nullable: true
+          properties:
+            who_nominates:
+              type: string
+            limits:
+              type: object
+              additionalProperties:
+                type: object
+                properties:
+                  min:
+                    type: integer
+                  max:
+                    type: integer
+
+    TimelineConfig:
+      type: object
+      properties:
+        launch_date:
+          type: string
+          format: date-time
+          nullable: true
+        form_submission_days:
+          type: integer
+        publish_review_days:
+          type: integer
+        exclude_weekends:
+          type: boolean
+        auto_advance:
+          type: boolean
+        reminder_enabled:
+          type: boolean
+        reminder_days:
+          type: array
+          items:
+            type: integer
+
+    CycleQuestionSet:
+      type: object
+      properties:
+        group:
+          $ref: '#/components/schemas/GroupRef'
+        question_template:
+          $ref: '#/components/schemas/LookupRef'
+        rating_scale:
+          $ref: '#/components/schemas/LookupRef'
+
+    UpdateReviewersBody:
+      type: object
+      required: [reviewer_types_config, version]
+      properties:
+        reviewer_types_config:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewerTypeConfig'
+        version:
+          type: integer
+
+    UpdateCycleQuestionsBody:
+      type: object
+      required: [question_sets, version]
+      properties:
+        question_sets:
+          type: array
+          items:
+            type: object
+            required: [group_id, question_template_id]
+            properties:
+              group_id:
+                type: string
+                format: uuid
+              question_template_id:
+                type: string
+                format: uuid
+              rating_scale_id:
+                type: string
+                format: uuid
+                nullable: true
+        version:
+          type: integer
+
+    UpdateTimelinesBody:
+      type: object
+      required: [version]
+      properties:
+        launch_date:
+          type: string
+          format: date-time
+        form_submission_days:
+          type: integer
+          minimum: 1
+        publish_review_days:
+          type: integer
+          minimum: 1
+        exclude_weekends:
+          type: boolean
+        auto_advance:
+          type: boolean
+        reminder_enabled:
+          type: boolean
+        reminder_days:
+          type: array
+          maxItems: 10
+          items:
+            type: integer
+        version:
+          type: integer
+
+    UpdateVisibilityBody:
+      type: object
+      required: [config, version]
+      properties:
+        config:
+          type: object
+          description: Visibility config JSON (see API Contracts markdown for full structure)
+        version:
+          type: integer
+
+    UpdateParticipantsBody:
+      type: object
+      required: [participants, version]
+      properties:
+        participants:
+          type: array
+          items:
+            type: object
+            required: [employee_id, assigned_group_id]
+            properties:
+              employee_id:
+                type: string
+                format: uuid
+              assigned_group_id:
+                type: string
+                format: uuid
+        version:
+          type: integer
+
+    UpdateReviewerMappingsBody:
+      type: object
+      required: [version]
+      properties:
+        mappings:
+          type: array
+          items:
+            type: object
+            required: [reviewee_id, reviewer_id, reviewer_type]
+            properties:
+              reviewee_id:
+                type: string
+                format: uuid
+              reviewer_id:
+                type: string
+                format: uuid
+              reviewer_type:
+                type: string
+        import_from_template_id:
+          type: string
+          format: uuid
+          nullable: true
+        version:
+          type: integer
+
+    LaunchResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            cycle_id:
+              type: string
+              format: uuid
+            state:
+              type: string
+            forms_generated:
+              type: integer
+            participants:
+              type: integer
+            launch_date:
+              type: string
+              format: date-time
+            form_deadline:
+              type: string
+              format: date-time
+
+    CycleProgressResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            cycle_id:
+              type: string
+              format: uuid
+            state:
+              type: string
+            overall:
+              type: object
+              properties:
+                total_forms:
+                  type: integer
+                submitted:
+                  type: integer
+                in_progress:
+                  type: integer
+                not_started:
+                  type: integer
+                missed:
+                  type: integer
+                completion_percentage:
+                  type: number
+
+    # ── Feedback ───────────────────────────
+    PendingWorkResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            self_feedback:
+              type: array
+              items:
+                type: object
+                properties:
+                  form_id:
+                    type: string
+                    format: uuid
+                  cycle:
+                    $ref: '#/components/schemas/LookupRef'
+                  status:
+                    type: string
+                  deadline:
+                    type: string
+                    format: date-time
+                  days_remaining:
+                    type: integer
+            colleague_reviews:
+              type: array
+              items:
+                type: object
+                properties:
+                  form_id:
+                    type: string
+                    format: uuid
+                  cycle:
+                    $ref: '#/components/schemas/LookupRef'
+                  reviewee:
+                    $ref: '#/components/schemas/IdNameRef'
+                  reviewer_type:
+                    type: string
+                  status:
+                    type: string
+                  deadline:
+                    type: string
+                    format: date-time
+            summary:
+              type: object
+              properties:
+                total_pending:
+                  type: integer
+                self_pending:
+                  type: integer
+                colleague_pending:
+                  type: integer
+
+    FormDetailResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            form_id:
+              type: string
+              format: uuid
+            form_type:
+              type: string
+              enum: [self, colleague]
+            reviewer_type:
+              type: string
+            reviewee:
+              type: object
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                full_name:
+                  type: string
+                designation:
+                  type: string
+                department:
+                  type: string
+            status:
+              type: string
+            rating_scale:
+              type: object
+              properties:
+                options:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/RatingScaleOption'
+            questions:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  competency:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                  question_text:
+                    type: string
+                  sort_order:
+                    type: integer
+                  is_required:
+                    type: boolean
+                  comment_enabled:
+                    type: boolean
+                  response:
+                    type: object
+                    nullable: true
+                    properties:
+                      rating_value:
+                        type: integer
+                        nullable: true
+                      comment_text:
+                        type: string
+                        nullable: true
+            deadline:
+              type: string
+              format: date-time
+
+    SaveDraftBody:
+      type: object
+      required: [responses]
+      properties:
+        responses:
+          type: array
+          items:
+            $ref: '#/components/schemas/FormResponseInput'
+
+    SubmitFormBody:
+      type: object
+      required: [responses, version]
+      properties:
+        responses:
+          type: array
+          items:
+            $ref: '#/components/schemas/FormResponseInput'
+        version:
+          type: integer
+
+    FillOnBehalfBody:
+      type: object
+      required: [responses, reason]
+      properties:
+        responses:
+          type: array
+          items:
+            $ref: '#/components/schemas/FormResponseInput'
+        reason:
+          type: string
+
+    FormResponseInput:
+      type: object
+      required: [question_id]
+      properties:
+        question_id:
+          type: string
+          format: uuid
+        rating_value:
+          type: integer
+          nullable: true
+        comment_text:
+          type: string
+          nullable: true
+
+    ReopenResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            new_form_id:
+              type: string
+              format: uuid
+            original_form_id:
+              type: string
+              format: uuid
+            status:
+              type: string
+
+    # ── HR Review ──────────────────────────
+    ReviewDashboardResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            cycle_id:
+              type: string
+              format: uuid
+            state:
+              type: string
+            summary:
+              type: object
+              properties:
+                total_employees:
+                  type: integer
+                reviewed:
+                  type: integer
+                pending_review:
+                  type: integer
+                adjustments_made:
+                  type: integer
+                flagged:
+                  type: integer
+            employees:
+              type: array
+              items:
+                type: object
+                properties:
+                  employee:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      full_name:
+                        type: string
+                      department:
+                        type: string
+                      group:
+                        type: string
+                  overall_score:
+                    type: number
+                  overall_label:
+                    type: string
+                  flags:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        type:
+                          type: string
+                        message:
+                          type: string
+            pagination:
+              $ref: '#/components/schemas/Pagination'
+
+    CreateAdjustmentBody:
+      type: object
+      required: [form_instance_id, adjustment_type, reason]
+      properties:
+        form_instance_id:
+          type: string
+          format: uuid
+        question_id:
+          type: string
+          format: uuid
+          nullable: true
+        adjustment_type:
+          type: string
+          enum: [exclude, override, dnc]
+        adjusted_rating:
+          type: number
+          nullable: true
+        reason:
+          type: string
+
+    # ── Dashboard ──────────────────────────
+    OwnDashboardResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            employee:
+              $ref: '#/components/schemas/IdNameRef'
+            cycle:
+              $ref: '#/components/schemas/LookupRef'
+            overall:
+              type: object
+              properties:
+                label:
+                  type: string
+                color_hex:
+                  type: string
+                score:
+                  type: number
+                  description: Only present for CXO/Admin
+            by_competency:
+              type: array
+              items:
+                type: object
+                properties:
+                  competency:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                  label:
+                    type: string
+                  color_hex:
+                    type: string
+            by_reviewer_type:
+              type: array
+              items:
+                type: object
+                properties:
+                  reviewer_type:
+                    type: string
+                  label:
+                    type: string
+                  response_count:
+                    type: integer

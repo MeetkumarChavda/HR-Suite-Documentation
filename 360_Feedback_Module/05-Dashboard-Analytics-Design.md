@@ -1,9 +1,10 @@
 # Role-Wise Dashboard & Analytics Design Document
 
-**Version:** 1.1
+**Version:** 2.0
 **Date:** March 2026
 **Parent Document:** 01-Product-Requirements-Document.md
-**Depends On:** 02-User-Management-Design.md, 03-Cycle-Management-Design.md, 04-Post-Launch-Journey-Design.md
+**Depends On:** 02-User-Management-Design.md, 03-Cycle-Management-Design.md, 04-Post-Launch-Journey-Design.md, 06-Auth-RBAC-Design.md
+**Changelog:** v2.0 — HOD multi-department dashboard support (department selector, cross-dept views), reviewer type breakdown analytics for CXO/Admin, HR_REVIEW state integration, permission-based access control references, new edge cases and business rules
 **Status:** Ready for Engineering Review
 
 ---
@@ -33,6 +34,8 @@ This document defines the **dashboard functional requirements, analytics capabil
 | Post-Launch Journey (doc 04) | Score calculation, visibility rules | Dashboard data sourced from calculated scores. Visibility rules from doc 04 §6 enforced. |
 | Cycle Management (doc 03) | Cycle configuration | Visibility settings, reviewer types, groups, timelines from cycle setup. |
 | User Management (doc 02) | Employee data | Employee hierarchy, departments, designations for filters and drill-downs. |
+| User Management (doc 02 §3.9) | Department head mapping | HOD-to-department assignments (many-to-many) for multi-department dashboard scope. |
+| Auth & RBAC (doc 06) | Permission enforcement | Dashboard access controlled by permissions (e.g., `dashboard.view_org`, `dashboard.view_dept`). |
 | Rating Scale Master (doc 03 §3.4) | Labels and colors | Label text and color codes displayed on dashboards. |
 | Score-to-Label Mapping (doc 04 §4.3) | Score ranges | Configurable mapping determines which label is shown for calculated scores. |
 
@@ -105,7 +108,7 @@ Each role sees data at different levels of granularity. Higher roles see everyth
 | --- | --- | --- | --- |
 | IC | Self only | None | Labels only |
 | TM | Self + direct reports | Team aggregate | Labels only |
-| HOD | Self + all department employees | Department aggregate + per-team breakdown | Labels only |
+| HOD | Self + all employees in managed department(s) | Department aggregate(s) + per-team breakdown | Labels only |
 | CXO/Admin | All employees (unrestricted) | Org aggregate + per-department + per-team | Numeric + Label (togglable) |
 
 ### 3.3 Score Display Rules
@@ -281,19 +284,32 @@ Same visual specifications as IC Dashboard (Section 4.4). TM views their own res
 
 **Context:** HOD sees own data + full department data + per-team breakdowns. Three perspectives: reviewee, TM manager, department leader.
 
+> **Multi-Department Support:** An HOD may manage multiple departments (see doc 02 §3.9). When an HOD manages more than one department, the dashboard includes a **Department Selector** at the top of the page. The HOD can switch between departments or select "All My Departments" for a combined view. All department-scoped views below apply per selected department or across all managed departments.
+
+### 6.0 Department Selector (Multi-Department HOD)
+
+| Element | Detail |
+| --- | --- |
+| **Visibility** | Shown only when HOD manages 2+ departments. Hidden (irrelevant) for single-department HOD. |
+| **Location** | Top of page, below cycle selector, above all content sections. |
+| **Options** | "All My Departments" (default) + one entry per managed department (e.g., "Pre-Sales", "Sales"). |
+| **Default** | "All My Departments" selected on load — shows combined data across all managed departments. |
+| **Behavior** | Selecting a specific department filters all department-scoped sections to that department only. "All My Departments" aggregates across all managed departments. |
+| **Persistence** | Selection persists within the browser session. Resets to "All My Departments" on new login. |
+
 ### 6.1 During Active Cycle (FORM_ACTIVE)
 
 | Section | Functional Requirement |
 | --- | --- |
 | **Own Pending Actions** | Same as IC |
-| **Department Progress** (if visibility allows) | Per-team breakdown: each TM's team name, team completion rate. Department-wide completion percentage. **Status data only.** |
+| **Department Progress** (if visibility allows) | Per-team breakdown: each TM's team name, team completion rate. Department-wide completion percentage. **Status data only.** When "All My Departments" selected, shows per-department progress cards with drill-down into each. |
 
 ### 6.2 During FORM_CLOSED
 
 | Section | Functional Requirement |
 | --- | --- |
 | **Own Status** | Same as IC |
-| **Department Completion Summary** | Department-wide and per-team completion counts. If visibility allows: department-level labels may be visible. |
+| **Department Completion Summary** | Department-wide and per-team completion counts. If visibility allows: department-level labels may be visible. When "All My Departments" selected, shows per-department summary cards. |
 
 ### 6.3 After Publish — My Results Tab
 
@@ -304,6 +320,8 @@ Same as IC published dashboard (Section 4.3). HOD views own 360 results with lab
 Same structure as TM's team view (Section 5.4), but the "team members" are the TMs who report directly to this HOD. All score formats are labels only.
 
 ### 6.5 After Publish — Department Tab
+
+> When "All My Departments" is selected, the Department Tab shows a **cross-department summary** at the top (see §6.5.1), with the ability to drill into each individual department below.
 
 | Section | Functional Requirement | Score Format |
 | --- | --- | --- |
@@ -316,6 +334,18 @@ Same structure as TM's team view (Section 5.4), but the "team members" are the T
 | **Comparative View** | Compare any 2 teams within the department side-by-side: team labels, competency labels, label distributions. **Value:** Enables equitable resource allocation and identifies management effectiveness patterns. Teams with more "Not Enough Impact" employees may need additional support, restructuring, or leadership coaching. | Labels only |
 | **Historical Trends (Department)** | Department aggregate label across past cycles. Per-team trend. **First cycle:** current data only with "First cycle" message. | Labels only |
 | **Download Department Report** | Generate department summary PDF | — |
+
+#### 6.5.1 Cross-Department Summary (Multi-Department HOD, "All My Departments" View)
+
+When HOD manages multiple departments and has "All My Departments" selected:
+
+| Section | Functional Requirement | Score Format |
+| --- | --- | --- |
+| **Department Cards** | One summary card per managed department: department name, employee count, department-level label (color-coded), completion rate. Click card to filter to that department. | Labels only |
+| **Cross-Department Competency Comparison** | Side-by-side competency labels across all managed departments. Identifies competencies where departments diverge. | Labels only |
+| **Cross-Department Label Distribution** | Stacked bar chart or side-by-side donuts showing label distribution per managed department. | Counts per label |
+| **Combined Employee List** | All employees across all managed departments in one view. "Department" column added. Sortable/filterable by department. | Labels only |
+| **Cross-Department Historical Trends** | Per-department trend lines across cycles. | Labels only |
 
 ### 6.6 Visual Specifications (HOD Dashboard — After Publish)
 
@@ -349,6 +379,7 @@ Same visual specifications as TM's My Team Tab (Section 5.5.2). HOD sees their d
 
 | Filter | Functional Requirement |
 | --- | --- |
+| By Department | Select specific managed department (multi-department HOD only, shown when "All My Departments" is active) |
 | By Team / Manager | Select specific TM's team |
 | By Role (TM/IC) | Filter by employee role group |
 | By Employee | Search and select specific person |
@@ -363,10 +394,10 @@ Same visual specifications as TM's My Team Tab (Section 5.5.2). HOD sees their d
 | Numeric scores | Never — for anyone in any view |
 | Reviewer identities | Never |
 | Individual reviewer scores | Only aggregates by reviewer type (as labels) |
-| Other departments' data | No access |
+| Departments not assigned to them | No access to departments the HOD does not manage |
 | Org-wide aggregates | Admin only |
 
-**Data scope rule:** HOD sees individual detail for **all employees in their department**. Does NOT see employees in other departments.
+**Data scope rule:** HOD sees individual detail for **all employees in their managed department(s)**. The managed departments are defined by the `department_heads` mapping (see doc 02 §3.9). An HOD may manage one or multiple departments. They do NOT see employees in departments they do not manage.
 
 ---
 
@@ -406,6 +437,8 @@ Admin monitoring experience is defined in doc 04, Section 5. Summary:
 | **Top Performers** | Top N employees by score. Configurable N (default: 10). Shows: name, department, designation, score, label. **Admin-only — highly sensitive.** | Numeric + Label |
 | **Employees Needing Attention** | Bottom N employees by score OR employees with largest self-vs-360 gaps. Configurable N. **Admin-only.** | Numeric + Label |
 | **Self vs 360 Gap (Org-wide)** | Organization-wide self-perception analysis. Per-department gap comparison: which departments have employees who over-rate vs under-rate themselves. | Numeric + Label |
+| **Reviewer Type Breakdown (Org-wide)** | Aggregate scores broken down by reviewer type label (Peer, Reporting Manager, Subordinate, Cross-functional, CXO, Custom). Shows: average score per reviewer type across the entire organization. **Value:** Reveals systematic patterns — e.g., "Peers consistently rate higher than Reporting Managers" or "Cross-functional reviewers are stricter." | Numeric + Label |
+| **Reviewer Type × Department Heatmap** | Heatmap with departments on Y-axis and reviewer types on X-axis. Each cell shows average score from that reviewer type in that department. Identifies departments where specific reviewer types diverge from norms. | Numeric + Label |
 | **Reviewer Participation Stats** | Org-wide: total forms assigned, submitted, missed. Department-wise participation rates. | Counts + percentages |
 | **Historical Trends (Org)** | Org average score/label across past cycles. Per-department trend lines. **First cycle:** current data with "First cycle" message. | Numeric + Label |
 
@@ -455,6 +488,8 @@ Click any employee from any view → Full individual detail with NO anonymity re
 | **Employees Needing Attention** | Ranked table | Columns: Name, Department, Designation, Score, Label, Self-vs-360 Gap | N/A (tabular) | Bottom N employees by score OR employees with largest self-vs-360 gaps. Configurable N and sort criterion. | Admin-only. Flag icon for employees with > 1 label gap between self and 360. Red color coding for lowest scores. |
 | **Self vs 360 Gap (Org-wide)** | Grouped bar chart | Department names (X-axis) | Score difference (Y-axis, can be negative for under-raters) | Two bars per department: average self-score vs average 360-score. Or: single bar showing the delta (positive = over-rates, negative = under-rates). | Positive delta = department tends to over-rate. Negative = under-rate. Zero line in middle. Color: green for aligned (small gap), amber for moderate gap, red for large gap. |
 | **Self vs 360 Gap (alt)** | Scatter plot | 360 score (X-axis, 1.0–4.0) | Self-assessment score (Y-axis, 1.0–4.0) | Each employee plotted as a dot. Diagonal line = perfect alignment. Dots above line = over-raters, below = under-raters. | Color dots by department. Density patterns reveal org-wide self-awareness trends. Hover shows employee name. |
+| **Reviewer Type Breakdown (Org)** | Grouped horizontal bar chart | Reviewer type labels (Y-axis: Peer, RM, Subordinate, Cross-fn, CXO, Custom) | Average score (X-axis, 1.0–4.0) | One bar per reviewer type showing org-wide average score from that type. Bar colored by label. Score at bar end. | Sorted by score. Helps identify systematic reviewer-type biases. Reviewer types with < 5 data points flagged. |
+| **Reviewer Type × Department** | Heatmap | Reviewer type labels (X-axis) | Department names (Y-axis) | Each cell colored by label color for that reviewer type's average in that department. Cell text shows score. | Green-to-red gradient. Quickly surfaces departments where specific reviewer types diverge from org norms. |
 | **Reviewer Participation Stats** | Stacked bar chart | Department names (X-axis) | Form count (Y-axis) | Each department bar split into: Submitted (green), Missed (red), In Progress (amber at time of FORM_CLOSED). | Shows participation health per department. Total bar height = total assigned forms. |
 | **Historical Trends (Org)** | Line chart (numeric Y-axis) | Cycle names (X-axis, chronological) | Average score (Y-axis, 1.0–4.0) | Org average score plotted per cycle. Connected line shows org trajectory. Background bands colored by label ranges. | Y-axis has score scale with label range bands as colored background (e.g., 3.50–4.00 band in green). First cycle: single point. |
 | **Historical Trends (Per Department)** | Multi-line chart | Cycle names (X-axis) | Average score (Y-axis, 1.0–4.0) | One line per department showing score trajectory over cycles. Legend maps line colors to departments. | Filterable: admin can select/deselect departments. Same label-range background bands as org trend. |
@@ -508,6 +543,7 @@ When Admin clicks into a department from Org Overview, the charts are identical 
 | Comments with attribution | See which reviewer wrote which comment |
 | Top/Bottom performer lists | Ranked employee lists (sensitive, admin-only) |
 | Cross-department comparisons | Full org-wide analytics |
+| Reviewer type breakdown | Org-wide scores by reviewer type (Peer, RM, Subordinate, etc.) + reviewer type × department heatmap |
 | Comparison Builder | Flexible comparison tool (see Section 8) |
 | All report generation | Individual, department, org PDFs + CSV export |
 | No scope restrictions | Can drill into any employee, team, department |
@@ -600,7 +636,7 @@ Step 4: View Results
 | --- | --- | --- |
 | Overall Score | Numeric score + label for each entity | All entity combinations |
 | Competency Breakdown | Per-competency scores side by side | All entity combinations |
-| Reviewer Category Breakdown | Per-reviewer-type scores | Individual vs Individual only |
+| Reviewer Category Breakdown | Per-reviewer-type scores (Peer, RM, Subordinate, Cross-fn, CXO, Custom) | All entity combinations (Individual: per-reviewer-type scores; Aggregate entities: avg score from each reviewer type) |
 | Label Distribution | Count of employees at each label level | Entity with multiple employees (team, department, org, group) |
 | Self vs 360 Gap | Difference between self-assessment and 360 score | Entities with self-feedback data |
 | Participation Rate | Reviewer completion rates | All entity combinations |
@@ -644,7 +680,7 @@ For each selected dimension, the comparison view shows:
 | **Overall Score (side-by-side)** | Two KPI cards side by side | N/A | N/A | Entity A score + label (left card), Entity B score + label (right card). Delta displayed between cards (e.g., "+0.45"). | Delta colored: green if Entity A > B, red if A < B, grey if equal. Arrow indicator for direction. |
 | **Competency Breakdown** | Grouped horizontal bar chart | Competency names (Y-axis) | Score (X-axis, 1.0–4.0) | Two bars per competency: Entity A (solid) vs Entity B (striped/lighter). Score at bar end. | Color: Entity A in primary color, Entity B in secondary. Delta annotation on each pair. Competencies sorted by largest gap first. |
 | **Competency Breakdown (alt)** | Overlaid radar / spider chart | Competency axes radiating from center | Score (inner to outer: 1.0–4.0) | Two overlaid shapes: Entity A (solid fill, low opacity) vs Entity B (dashed line). | Best for ≤ 6 competencies. Shows overall shape alignment or divergence. Legend identifies entities. |
-| **Reviewer Category Breakdown** | Grouped horizontal bar chart | Reviewer type (Y-axis) | Score (X-axis, 1.0–4.0) | Two bars per reviewer type for each entity being compared. Score at bar end. | Available only for Individual vs Individual comparison. |
+| **Reviewer Category Breakdown** | Grouped horizontal bar chart | Reviewer type labels (Y-axis: Peer, RM, Subordinate, Cross-fn, CXO, Custom) | Score (X-axis, 1.0–4.0) | Two bars per reviewer type for each entity being compared. Score at bar end. | Available for all entity combinations. For Individual: per-reviewer-type average. For aggregate entities: average score received from each reviewer type across all members. |
 | **Label Distribution** | Side-by-side donut charts | Label categories (segments) | Employee count (segment size) | Entity A donut (left) and Entity B donut (right). Same color scheme, same sizing. Center shows total count. | Applicable only when entity has multiple employees (Team, Dept, Org). For Individual entities, shows single label badge instead. |
 | **Label Distribution (alt)** | Stacked bar chart (side by side) | Entity names (X-axis: A, B) | Employee count (Y-axis) | Two stacked bars: each showing label distribution. Segments colored by label. | Better than donut for precise count comparison. Percentage labels on segments. |
 | **Self vs 360 Gap** | Grouped bar chart | Entity names (X-axis) | Score delta (Y-axis, centered at 0) | Bar per entity showing average self-vs-360 score gap. Positive = over-rates, negative = under-rates. | Zero line in middle. Color: amber for gap > 0.5, green for gap ≤ 0.5. |
@@ -911,7 +947,8 @@ Historical trend views are designed and built for Phase 1. They show meaningful 
 | View team results (labels) | No | No | No | Yes | FORM_CLOSED (Admin), PUBLISHED (TM) |
 | View dept results (labels) | No | No | No | Yes | FORM_CLOSED (Admin), PUBLISHED (HOD) |
 | View org results (numeric) | No | No | No | Yes | FORM_CLOSED+ |
-| Publish results | No | No | No | Yes | FORM_CLOSED |
+| Review ratings (exclude/override/DNC) | No | No | No | Yes | HR_REVIEW |
+| Publish results | No | No | No | Yes | HR_REVIEW |
 | Use Comparison Builder | No | No | No | Yes | PUBLISHED |
 | Generate own PDF report | Configurable | Configurable | Configurable | Yes | PUBLISHED |
 | Generate team PDF reports | No | Yes (direct reports) | Yes (dept) | Yes (any) | PUBLISHED |
@@ -929,7 +966,7 @@ Historical trend views are designed and built for Phase 1. They show meaningful 
 | --- | --- | --- | --- | --- |
 | IC | Self only | None | None | Labels only |
 | TM | Self + direct reports | Team aggregate | None | Labels only |
-| HOD | Self + department employees | Department aggregate + per-team | None | Labels only |
+| HOD | Self + managed department(s) employees | Department aggregate(s) + per-team + cross-department (multi-dept HOD) | None | Labels only |
 | CXO/Admin | All employees | All aggregates (org, dept, team) | Full (CSV export) | Numeric + Label |
 
 ---
@@ -938,7 +975,7 @@ Historical trend views are designed and built for Phase 1. They show meaningful 
 
 | Capability | IC | TM | HOD | CXO/Admin |
 | --- | --- | --- | --- | --- |
-| **Data Scope** | Self | Self + Direct Reports | Self + Department | All Employees |
+| **Data Scope** | Self | Self + Direct Reports | Self + Managed Department(s) | All Employees |
 | **Score Format** | Labels only | Labels only | Labels only | Numeric + Label (togglable) |
 | **Own Score Visibility** | Label only | Label only | Label only | Numeric + Label |
 | **Others' Score Visibility** | None | Labels (direct reports) | Labels (department) | Numeric + Label (all) |
@@ -971,6 +1008,11 @@ Historical trend views are designed and built for Phase 1. They show meaningful 
 | DB-06 | If < 50% of employees in an aggregate group have valid scores, the aggregate itself shows "Insufficient Data" |
 | DB-07 | Dashboard data is available only after the cycle reaches the appropriate state (PUBLISHED for most views) |
 | DB-08 | Visibility configuration from the cycle wizard determines which configurable sections appear |
+| DB-09 | HOD managing multiple departments sees all managed departments via department selector (doc 02 §3.9) |
+| DB-10 | HOD "All My Departments" view aggregates data across managed departments; single department view filters to that department only |
+| DB-11 | Dashboard access is controlled by permissions (doc 06). An employee without `dashboard.view_dept` permission cannot access department views even if they are an HOD in the group assignment |
+| DB-12 | Reviewer type breakdown analytics show scores grouped by reviewer type labels (Peer, RM, Subordinate, Cross-fn, CXO, Custom) — available at CXO/Admin level |
+| DB-13 | HR_REVIEW state: Admin sees HR Review Dashboard (doc 04 §7.3) instead of the standard FORM_CLOSED view. Rating adjustments are reflected in recalculated scores before publishing |
 
 ### 13.2 Report Rules
 
@@ -993,6 +1035,8 @@ Historical trend views are designed and built for Phase 1. They show meaningful 
 | CR-03 | Comparisons use data from PUBLISHED cycles only |
 | CR-04 | "Insufficient Data" entities are flagged but comparisons still generated |
 | CR-05 | Aggregates in comparisons exclude "Insufficient Data" employees |
+| CR-06 | Reviewer Category Breakdown dimension is available for all entity combinations, not just Individual vs Individual |
+| CR-07 | Reviewer type labels used in breakdowns match the labels assigned during cycle creation (Step 4) — Peer, Cross-Peer, Reporting Manager, Direct Report, Subordinate, CXO, Custom |
 
 ---
 
@@ -1010,6 +1054,12 @@ Historical trend views are designed and built for Phase 1. They show meaningful 
 | 14.1.6 | Department restructured between cycles | Current org structure applies for current data. Past cycle data accessible under then-current structure in historical views. |
 | 14.1.7 | TM promoted to HOD between cycles | Historical trend shows data under previous role. Current cycle data under current role. "Role changed" indicator. |
 | 14.1.8 | Only 1 employee in a team/department | Team/department aggregate = that employee's score. No distribution possible. Note: "Based on 1 employee." |
+| 14.1.9 | HOD manages multiple departments | Department selector appears. "All My Departments" shows cross-department summary cards and combined employee list. Per-department drill-down shows standard single-department views. |
+| 14.1.10 | HOD removed from a department between FORM_ACTIVE and PUBLISHED | HOD loses access to that department's data in the dashboard. Only currently-assigned departments are visible. Audit trail records the change. |
+| 14.1.11 | HOD assigned to a new department mid-cycle | HOD gains access to new department data. If the cycle is already PUBLISHED, HOD can see results for the newly assigned department. |
+| 14.1.12 | Reviewer type has < 3 reviewers org-wide | Reviewer type breakdown still shown but flagged: "Based on < 3 reviewers. Results may not be statistically meaningful." |
+| 14.1.13 | Ratings adjusted during HR_REVIEW | Dashboard scores reflect post-adjustment values. Original (pre-adjustment) scores are not visible on dashboards — only in HR Review Dashboard (doc 04 §7.3). |
+| 14.1.14 | All reviewers of a specific type excluded during HR_REVIEW | Reviewer type breakdown shows "No data" for that type. Aggregate scores recalculated without excluded ratings. |
 
 ### 14.2 Report Edge Cases
 
@@ -1028,6 +1078,7 @@ Historical trend views are designed and built for Phase 1. They show meaningful 
 | 14.3.1 | Compare two employees from different cycles | Not supported in Phase 1. Comparison uses current published cycle data only. |
 | 14.3.2 | Compare team with only 1 member vs team with 20 | Allowed but flagged: "Team A has 1 member. Comparison may not be statistically meaningful." |
 | 14.3.3 | Compare entity with "Insufficient Data" | Comparison generated but flagged: "{entity} has insufficient data. Results may not be reliable." |
+| 14.3.4 | Compare reviewer type breakdown for entity with missing reviewer types | Missing types show "No data" placeholder. Comparison still shown for available types. |
 
 ---
 
@@ -1059,6 +1110,10 @@ Historical trend views are designed and built for Phase 1. They show meaningful 
 | Visibility configuration (Step 5) | 03-Cycle-Management-Design.md | Section 4.7 |
 | Master modules (Rating Scale, Competency) | 03-Cycle-Management-Design.md | Section 3 |
 | User management, roles, hierarchy | 02-User-Management-Design.md | All |
+| Department head management (HOD multi-dept) | 02-User-Management-Design.md | Section 3.9 |
+| Authentication (Email OTP), JWT strategy | 06-Auth-RBAC-Design.md | Sections 1–4 |
+| Dynamic RBAC, permission model | 06-Auth-RBAC-Design.md | Sections 5–9 |
+| HR Review phase, rating adjustments | 04-Post-Launch-Journey-Design.md | Section 7.3 |
 | Rating scale defaults, anonymity rules | 01-Product-Requirements-Document.md | Sections 3.2, 3.4 |
 
 ---
@@ -1069,6 +1124,7 @@ Historical trend views are designed and built for Phase 1. They show meaningful 
 | --- | --- | --- | --- |
 | 1.0 | March 2026 | Product Management | Initial document — split from combined post-launch doc. Covers dashboards, analytics, reports, comparisons, historical trends. |
 | 1.1 | March 2026 | Product Management | Added visual chart specifications for all dashboard sections: IC (§4.4), TM (§5.5), HOD (§6.6), CXO/Admin (§7.5), Comparison Analytics (§8.3), Historical Trends (§10.4), PDF Reports (§9.4). Each section specifies chart type, axis definitions, data represented, and notes. Updated key design decision from "functional only" to "functional + visual specifications." |
+| 2.0 | March 2026 | Product Management | HOD multi-department support: added department selector (§6.0), cross-department summary views (§6.5.1), updated HOD scope to managed department(s), updated filters and data scope rules. Reviewer type breakdown analytics: added org-wide reviewer type breakdown and reviewer type × department heatmap to CXO/Admin dashboard (§7.3), extended Reviewer Category Breakdown comparison dimension to all entity combinations (§8.2.3). HR_REVIEW state: added rating review action to privilege matrix (§11.1), updated publish action state. Permission-based access: added doc 06 dependency, DB-11 rule. New business rules DB-09–DB-13, CR-06–CR-07. New edge cases 14.1.9–14.1.14, 14.3.4. Updated cross-references with doc 06. |
 
 ---
 

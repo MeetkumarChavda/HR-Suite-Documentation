@@ -1,8 +1,9 @@
 # 360 Feedback Platform - User Management Module
 
-**Version:** 2.0
-**Date:** February 2026
+**Version:** 2.1
+**Date:** March 2026
 **Author:** Om Vekariya
+**Changelog:** v2.1 — Updated auth context (Email OTP, not O365), Role vs Group distinction, Dynamic RBAC reference, HOD multi-department support, department_heads management
 **Status:** Ready for Development
 
 ---
@@ -15,39 +16,59 @@ This document defines the requirements for the User Management module of the 360
 
 ### 1.2 Scope
 
-| In Scope                        | Out of Scope                     |
-| ------------------------------- | -------------------------------- |
-| Employee CRUD operations        | Authentication (handled by O365) |
-| Bulk import/export              | Self-service profile updates     |
-| Role assignment (multiple)      | Approval workflows               |
-| Reporting hierarchy management  | Integration with external HRMS   |
-| Master data management          | Automated data sync              |
-|                                 | Employee self-registration       |
-|                                 | Peer group management            |
-|                                 | Competency assignment to users   |
+| In Scope                            | Out of Scope                                    |
+| ----------------------------------- | ----------------------------------------------- |
+| Employee CRUD operations            | Authentication (covered in doc 06-Auth-RBAC)    |
+| Bulk import/export                  | Dynamic RBAC management (covered in doc 06)     |
+| Role assignment to employees        | Self-service profile updates                    |
+| Reporting hierarchy management      | Approval workflows                              |
+| Master data management (read-only)  | Integration with external HRMS                  |
+| HOD-department mapping (many-to-many)| Automated data sync                            |
+|                                     | Employee self-registration                      |
+|                                     | Peer group management                           |
+|                                     | Competency assignment to users                  |
 
 ### 1.3 Authentication Context
 
-- **Authentication Provider:** Microsoft Office 365
-- **Authentication Method:** OAuth 2.0 / SSO
-- **Assumption:** User is already authenticated via Office 365 before accessing this module
-- **Email Matching:** Employee email in system must match Office 365 email for successful login
+- **Phase 1 Authentication:** Email OTP (6-digit code sent via SMTP). See doc 06 for full details.
+- **Phase 2 Authentication:** O365 OAuth 2.0 SSO (additive, not replacing OTP)
+- **Prerequisite:** Employee must be pre-registered in the system by HR Admin before they can log in. Unknown emails are rejected at OTP request.
+- **Email Matching:** Employee email in system is the login identifier. OTP is sent to this email.
+- **RBAC:** Access control uses dynamic permission-based RBAC. See doc 06 for role management and permission model.
+
+### 1.4 Roles vs Groups (Critical Distinction)
+
+**Role** = Platform-level RBAC. Defines what a user CAN DO (permissions, capabilities). Roles are collections of granular permissions (e.g., `employees.create`, `cycles.launch`). HR Admin can create custom roles via UI (see doc 06, Section 5).
+
+**Group** = Cycle-level classification. Determines which question templates an employee receives, which dashboard view they see, and what score visibility rules apply. Groups are: IC, TM, HOD, CXO. Groups are predefined and managed via database only.
+
+| Concept | Managed By | CRUD via UI | Purpose |
+| --- | --- | --- | --- |
+| Role | HR Admin | Yes (doc 06, S35/S36) | Controls platform permissions (what you CAN DO) |
+| Group | Database seed | No (read-only in UI) | Controls 360 feedback experience (question templates, dashboards) |
+
+> **Example:** An employee in the IC group can also have the HR_ADMIN role, giving them full admin permissions while still receiving IC question templates in review cycles.
 
 ---
 
 ## 2. User Roles & Permissions
 
-### 2.1 System Roles
+### 2.1 Access Control
 
-| Role       | Access Level                    | Description                          |
-| ---------- | ------------------------------- | ------------------------------------ |
-| HR_ADMIN   | Full access (CRUD all entities) | User Management module full access   |
-| CXO        | View only (organization-wide)   | Can view all employee data           |
-| HOD        | View own department only        | Can view department employee data    |
-| TM         | View own team only              | Can view direct reports data         |
-| IC         | No access                       | Cannot access User Management module |
+Access to the User Management module is controlled by **permissions** (not fixed roles). See doc 06 for the full dynamic RBAC system.
 
-> **Note:** An employee can have multiple roles assigned. For example, a Team Manager in HR department can have both TM and HR_ADMIN roles.
+| Permission Required | Action | Who Typically Has It |
+| --- | --- | --- |
+| `employees.read` | View employee list/details | HR_ADMIN, custom roles |
+| `employees.create` | Create new employees | HR_ADMIN, custom roles |
+| `employees.update` | Edit employee information | HR_ADMIN, custom roles |
+| `employees.deactivate` | Deactivate employees | HR_ADMIN |
+| `employees.archive` | Archive employees | HR_ADMIN |
+| `employees.import` | Bulk CSV import | HR_ADMIN, custom roles |
+| `employees.export` | Export to CSV | HR_ADMIN, custom roles |
+| `settings.department_heads` | Manage HOD-department mappings | HR_ADMIN |
+
+> **Note:** "HR_ADMIN" and "EMPLOYEE" are system roles with pre-assigned permissions. HR Admin can create additional custom roles with any combination of the above permissions. See doc 06, Section 4 for details.
 
 ### 2.2 HR Admin Capabilities
 
@@ -78,7 +99,7 @@ This document defines the requirements for the User Management module of the 360
 | -------------------- | -------------------- | -------- | -------- | ---------------------------------- |
 | employee_id          | String               | Yes      | No       | Unique identifier (manual)         |
 | full_name            | String               | Yes      | Yes      | Employee full name                 |
-| email                | String (Email)       | Yes      | Yes      | Must match O365 email for login    |
+| email                | String (Email)       | Yes      | Yes      | Login identifier. OTP sent to this email. |
 | department_id        | Reference            | Yes      | Yes      | Link to department (predefined)    |
 | location_id          | Reference            | Yes      | Yes      | Link to location (predefined)      |
 | designation_id       | Reference            | Yes      | Yes      | Link to designation (predefined)   |
@@ -224,7 +245,7 @@ EMP002,Alice Smith,alice.smith@company.com,Engineering,Bangalore,Tech Lead,TM,mi
 | ----------------------- | -------- | ------------------------------------------- |
 | employee_id             | Yes      | Must be unique                              |
 | full_name               | Yes      | -                                           |
-| email                   | Yes      | Match key for updates; must match O365      |
+| email                   | Yes      | Match key for updates; used for OTP login   |
 | department              | Yes      | Must exist in predefined departments        |
 | location                | Yes      | Must exist in predefined locations          |
 | designation             | Yes      | Must exist in predefined designations       |
@@ -246,42 +267,38 @@ EMP002,Alice Smith,alice.smith@company.com,Engineering,Bangalore,Tech Lead,TM,mi
 
 ---
 
-### 3.3 Role (Predefined/Read-Only)
+### 3.3 Role Assignment (Dynamic RBAC)
 
-#### 3.3.1 Role Data Model
+> **Full RBAC documentation:** Role CRUD, permission model, and role management UI are covered in **doc 06-Auth-RBAC-Design.md**, Sections 4-5. This section covers only the employee-facing role assignment aspects relevant to User Management.
 
-| Field       | Type    | Required | Description                              |
-| ----------- | ------- | -------- | ---------------------------------------- |
-| role_id     | String  | Yes      | Unique identifier                        |
-| role_name   | String  | Yes      | Role name                                |
-| role_type   | Enum    | Yes      | ORG (organizational) / SYSTEM (portal)   |
-| description | String  | No       | Role description                         |
-| is_active   | Boolean | Yes      | Active status                            |
+#### 3.3.1 Role Assignment Requirements
 
-#### 3.3.2 Role Requirements
+| ID    | Requirement                                                                  | Priority  |
+| ----- | ---------------------------------------------------------------------------- | --------- |
+| UM-81 | Admin shall assign one or more roles to any active employee                  | Must Have |
+| UM-82 | Admin shall view list of all available roles (system + custom)               | Must Have |
+| UM-83 | Admin shall view employees with a specific role                              | Must Have |
+| UM-84 | Admin with `settings.roles` permission can create/edit/delete custom roles   | Must Have |
+| UM-85 | System roles (HR_ADMIN, EMPLOYEE) cannot be deleted                          | Must Have |
 
-| ID    | Requirement                                      | Priority  |
-| ----- | ------------------------------------------------ | --------- |
-| UM-81 | Roles shall be predefined in the system          | Must Have |
-| UM-82 | Admin shall view list of all available roles     | Must Have |
-| UM-83 | Admin shall view employees with a specific role  | Must Have |
-| UM-84 | Admin shall NOT create/update/delete roles       | Must Have |
-| UM-85 | Roles shall be managed via database/config only  | Must Have |
+#### 3.3.2 System Roles (Pre-seeded)
 
-#### 3.3.3 Predefined Roles
+| Name      | Type   | Permissions | Description |
+| --------- | ------ | ----------- | --- |
+| HR_ADMIN  | System | All 30 permissions | Full platform administrator |
+| EMPLOYEE  | System | feedback.submit, feedback.view_own, dashboard.view_own | Base role for all employees |
 
-| ID   | Name     | Type   | Description                           |
-| ---- | -------- | ------ | ------------------------------------- |
-| R001 | IC       | ORG    | Individual Contributor                |
-| R002 | TM       | ORG    | Team Manager                          |
-| R003 | HOD      | ORG    | Head of Department                    |
-| R004 | CXO      | ORG    | C-Level Executive                     |
-| R005 | HR_ADMIN | SYSTEM | HR Administrator (User Mgmt access)   |
+#### 3.3.3 Role Assignment Rules
 
-> **Role Assignment Rules:**
-> - Employee must have exactly ONE organizational role (IC, TM, HOD, or CXO)
-> - Employee can have ZERO or MORE system roles (HR_ADMIN, etc.)
-> - Example: An employee can be TM (org role) + HR_ADMIN (system role)
+| Rule | Detail |
+| --- | --- |
+| EMPLOYEE role is mandatory | Every employee automatically gets the EMPLOYEE role. It cannot be removed. |
+| Additional roles are optional | Employee can have zero or more additional roles (system or custom) |
+| Permissions are unioned | If employee has roles [EMPLOYEE, Cycle Manager], they get the union of all permissions |
+| At least one HR_ADMIN | System prevents removing HR_ADMIN from the last admin employee |
+| Role ≠ Group | Roles control permissions. Groups (IC/TM/HOD/CXO) control 360 feedback experience. |
+
+> **Example:** Employee "John" has Group=IC (gets IC question templates) and Roles=[EMPLOYEE, HR Coordinator] (can view/create employees but not launch cycles).
 
 ---
 
@@ -463,6 +480,92 @@ EMP002,Alice Smith,alice.smith@company.com,Engineering,Bangalore,Tech Lead,TM,mi
 | Manager must be active | Reporting manager must be an active employee       |
 | CXO exception          | CXO group has NULL reporting_manager_id            |
 
+### 3.9 Department Head Management (HOD Multi-Department)
+
+#### 3.9.1 Purpose
+
+One person can be HOD (Head of Department) for multiple departments. For example, Akshay can be HOD of both Pre-Sales and Sales. This is tracked separately from the employee's own department assignment.
+
+#### 3.9.2 Department Head Data Model
+
+```sql
+CREATE TABLE department_heads (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    employee_id     UUID NOT NULL REFERENCES employees(id),
+    department_id   UUID NOT NULL REFERENCES departments(id),
+    assigned_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    assigned_by     UUID REFERENCES employees(id),
+    UNIQUE(employee_id, department_id)
+);
+
+CREATE INDEX idx_dept_heads_employee ON department_heads(employee_id);
+CREATE INDEX idx_dept_heads_department ON department_heads(department_id);
+```
+
+#### 3.9.3 Department Head Requirements
+
+| ID     | Requirement                                                                    | Priority  |
+| ------ | ------------------------------------------------------------------------------ | --------- |
+| UM-111 | Admin shall assign an employee as HOD of one or more departments               | Must Have |
+| UM-112 | Admin shall remove HOD-department assignments                                  | Must Have |
+| UM-113 | System shall allow multiple HODs per department                                | Must Have |
+| UM-114 | System shall allow one HOD across multiple departments                         | Must Have |
+| UM-115 | HOD assignment is independent of the employee's own department                 | Must Have |
+| UM-116 | HOD dashboard shows all departments the HOD manages (see doc 05)              | Must Have |
+| UM-117 | Department Heads tab in Master Data screen (S08) shows all assignments         | Must Have |
+| UM-118 | Admin shall search/filter employees when assigning HOD                        | Must Have |
+| UM-119 | System shall log all HOD assignment changes in audit trail                    | Must Have |
+| UM-120 | Only employees with HOD or CXO group can be assigned as department heads      | Must Have |
+
+#### 3.9.4 Department Head Business Rules
+
+| Rule | Detail |
+| --- | --- |
+| Group restriction | Only employees with group = HOD or CXO can be assigned as department heads |
+| Independence | HOD-department mapping is separate from the employee's own `department_id` field |
+| Dashboard scope | The HOD dashboard queries `department_heads` table to determine which departments to show |
+| Deactivation | When an employee is deactivated, their department head assignments are preserved but inactive. They can be reassigned on reactivation. |
+| No auto-assignment | Department head assignments are manual (not auto-derived from group or department) |
+
+#### 3.9.5 UI: Department Heads Tab (S08)
+
+```
+Master Data > Department Heads tab:
+
+┌──────────────────────────────────────────────────────────────────────┐
+│ Department Heads                                   [+ Assign HOD]   │
+├──────────────────────────────────────────────────────────────────────┤
+│ [🔍 Search by employee or department...]                             │
+│                                                                      │
+│ DEPARTMENT       │ HOD(s)                          │ Actions          │
+│ Engineering      │ Akshay Patel, Ravi Mehta        │ [Edit]           │
+│ Pre-Sales        │ Akshay Patel                    │ [Edit]           │
+│ Sales            │ Akshay Patel, Priya Shah        │ [Edit]           │
+│ Product          │ Darshi Parikh                   │ [Edit]           │
+│ HR & Admin       │ Kshama Patel                    │ [Edit]           │
+│ Marketing        │ (No HOD assigned)               │ [Assign]         │
+│ Finance          │ Meetkumar Chavda                │ [Edit]           │
+│ Operations       │ (No HOD assigned)               │ [Assign]         │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+**Assign/Edit Dialog:**
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ Assign Department Heads: Engineering                        [X]  │
+├──────────────────────────────────────────────────────────────────┤
+│ Current HODs:                                                    │
+│ ☑ Akshay Patel (CXO)          [Remove]                          │
+│ ☑ Ravi Mehta (HOD)            [Remove]                          │
+│                                                                  │
+│ Add HOD:                                                         │
+│ [🔍 Search employees (HOD/CXO group only)...]                   │
+│                                                                  │
+│                              [Cancel]  [Save]                    │
+└──────────────────────────────────────────────────────────────────┘
+```
+
 ---
 
 ## 4. User Interface Requirements
@@ -549,15 +652,17 @@ EMP002,Alice Smith,alice.smith@company.com,Engineering,Bangalore,Tech Lead,TM,mi
 | BR-11   | First HR_ADMIN is seeded via database during initial setup            |
 | BR-12   | System must always have at least one active HR_ADMIN                  |
 
-### 5.2 Role Rules
+### 5.2 Role Rules (updated for Dynamic RBAC — see doc 06)
 
-| Rule ID | Rule                                                          |
-| ------- | ------------------------------------------------------------- |
-| BR-13   | Employee must have exactly ONE organizational role            |
-| BR-14   | Employee can have ZERO or MORE system roles                   |
-| BR-15   | Only HR_ADMIN can assign/remove roles                         |
-| BR-16   | Roles are predefined (no CRUD via application)                |
-| BR-17   | Role name must be unique                                      |
+| Rule ID | Rule                                                                    |
+| ------- | ----------------------------------------------------------------------- |
+| BR-13   | Every employee must have the EMPLOYEE role (auto-assigned, cannot remove)|
+| BR-14   | Employee can have additional roles (system or custom, zero or more)     |
+| BR-15   | Only users with `settings.roles` permission can manage roles            |
+| BR-16   | HR Admin can create custom roles via UI (doc 06, S35/S36)              |
+| BR-17   | Role name must be unique (case-insensitive)                            |
+| BR-18a  | System roles (HR_ADMIN, EMPLOYEE) cannot be deleted                    |
+| BR-18b  | At least one employee must have the HR_ADMIN role at all times         |
 
 ### 5.3 Master Data Rules
 
@@ -579,6 +684,83 @@ EMP002,Alice Smith,alice.smith@company.com,Engineering,Bangalore,Tech Lead,TM,mi
 | BR-26   | Employee ID is required in CSV (not auto-generated)       |
 | BR-27   | Roles cannot be assigned via bulk import                  |
 | BR-28   | All master data references must exist before import       |
+
+### 5.5 Department Head Rules
+
+| Rule ID | Rule                                                                         |
+| ------- | ---------------------------------------------------------------------------- |
+| BR-29   | Only HOD or CXO group employees can be assigned as department heads          |
+| BR-30   | One employee can be HOD of multiple departments (many-to-many)               |
+| BR-31   | One department can have multiple HODs                                         |
+| BR-32   | HOD-department mapping is independent of employee's own department            |
+| BR-33   | Department head assignments are logged in audit trail                        |
+| BR-34   | HOD dashboard scope is derived from `department_heads` table, not employee dept |
+
+---
+
+## 6. Edge Cases
+
+| # | Scenario | Expected Behavior |
+| --- | --- | --- |
+| EC-01 | Admin deactivates an employee who is HOD of 3 departments | Warning shown: "This employee is HOD of 3 departments: [list]. Deactivating will remove their HOD dashboard access. Department head assignments will be preserved and can be reassigned." |
+| EC-02 | Admin changes employee's group from HOD to IC | Warning: "This employee is assigned as department head for [N] departments. Changing group to IC will remove those assignments. Continue?" |
+| EC-03 | Admin creates employee with duplicate email (case-insensitive) | Error: "An employee with email john.doe@motadata.com already exists." Email comparison is case-insensitive. |
+| EC-04 | Bulk import has circular reporting managers | Import fails for affected rows: "Row 5: Circular reporting relationship detected. Employee A reports to B, but B reports to A." |
+| EC-05 | Admin archives an employee who has direct reports | Block archive until direct reports are reassigned: "Cannot archive: 5 employees report to this person. Reassign their reporting manager first." |
+| EC-06 | Admin changes reporting manager of an employee during active cycle | Warning: "Active cycle in progress. This change will NOT affect reviewer mappings in the current cycle. Mappings are fixed at cycle launch." |
+| EC-07 | Bulk import CSV has more than 500 rows | Error before processing: "Maximum 500 rows per import. This file has 723 rows. Please split into multiple files." |
+| EC-08 | Employee assigned to a role that is later deactivated | Employee loses permissions from that role on next token refresh. Warning logged. Admin notified. |
+| EC-09 | Admin tries to assign department head to an IC-group employee | Error: "Only employees with HOD or CXO group can be assigned as department heads. [Employee Name] has group IC." |
+| EC-10 | Two admins edit the same employee simultaneously | Optimistic locking: second save returns conflict error: "This employee was modified by another user. Please refresh and try again." |
+
+---
+
+## 7. Testing Considerations
+
+### 7.1 Employee CRUD Tests
+
+| Test Case | Description |
+| --- | --- |
+| Create with all required fields | Verify successful creation with proper audit trail |
+| Create with duplicate email | Verify error: email uniqueness enforced |
+| Create with duplicate employee_id | Verify error: ID uniqueness enforced |
+| Update email to existing email | Verify error on save |
+| Deactivate with pending cycle | Verify warning about active cycle participation |
+| Deactivate last HR_ADMIN | Verify system prevents this action |
+| Archive with direct reports | Verify block until reports reassigned |
+| Reactivate and verify details | Verify admin can update details on reactivation |
+
+### 7.2 Hierarchy Tests
+
+| Test Case | Description |
+| --- | --- |
+| Set self as reporting manager | Verify error: no self-reporting |
+| Create circular: A→B→C→A | Verify error detected at any depth |
+| Change RM during active cycle | Verify warning shown, cycle not affected |
+| CXO with reporting manager | Verify disabled/null for CXO group |
+| Hierarchy tree rendering | Verify expandable tree with search works for 300+ employees |
+
+### 7.3 Bulk Import Tests
+
+| Test Case | Description |
+| --- | --- |
+| Valid CSV with 100 rows | Verify all created successfully |
+| CSV with mix of new and existing | Verify creates and updates counted separately |
+| CSV with invalid department name | Verify row-level error with row number |
+| CSV exceeding 500 rows | Verify error before processing |
+| CSV with missing required field | Verify row-level validation error |
+| CSV with circular reporting managers | Verify detection and error reporting |
+
+### 7.4 Department Head Tests
+
+| Test Case | Description |
+| --- | --- |
+| Assign HOD to 3 departments | Verify all 3 appear in department_heads table |
+| Remove HOD from one department | Verify remaining 2 still work |
+| Assign IC-group employee as HOD | Verify error: group restriction |
+| Deactivate employee who is HOD | Verify warning shown, assignments preserved |
+| Change employee group from HOD to IC | Verify department head assignments removed with warning |
+| Dashboard queries department_heads | Verify HOD dashboard shows correct departments |
 
 ---
 

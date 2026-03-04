@@ -1,10 +1,11 @@
 # Post-Launch Journey Design Document
 
-**Version:** 2.1
+**Version:** 2.2
 **Date:** March 2026
 **Parent Document:** 01-Product-Requirements-Document.md
 **Depends On:** 02-User-Management-Design.md, 03-Cycle-Management-Design.md
-**Related:** 05-Dashboard-Analytics-Design.md
+**Related:** 05-Dashboard-Analytics-Design.md, 06-Auth-RBAC-Design.md
+**Changelog:** v2.2 — Added HR Review Phase (Section 7.3), updated state reference to include HR_REVIEW, updated publishing flow to require HR review, updated admin journey, added rating adjustment audit events
 **Status:** Ready for Engineering Review
 
 ---
@@ -48,7 +49,7 @@ Dashboard layouts, analytics views, PDF reports, and comparison tools are covere
 This document covers the user experience in these cycle states (defined in doc 03, Section 5):
 
 ```
-LAUNCHED → FORM_ACTIVE → FORM_CLOSED → PUBLISHED
+LAUNCHED → FORM_ACTIVE → FORM_CLOSED → HR_REVIEW → PUBLISHED
 ```
 
 | State       | What's Happening                                                        | Covered In             |
@@ -56,7 +57,8 @@ LAUNCHED → FORM_ACTIVE → FORM_CLOSED → PUBLISHED
 | DRAFT       | Cycle being configured via wizard. Not visible to employees.            | Doc 03 only            |
 | LAUNCHED    | Cycle configured and launched. Employees notified. Forms not yet open.  | This document          |
 | FORM_ACTIVE | Forms are live. Reviewers fill surveys. Self-feedback open.             | This document          |
-| FORM_CLOSED | Form filling ended. Scores calculated. Admin reviews before publishing. | This document          |
+| FORM_CLOSED | Form filling ended. Scores calculated. Admin overrides possible.        | This document          |
+| HR_REVIEW   | Admin reviews all ratings, makes justified adjustments before publish.  | This document (§7.3)   |
 | PUBLISHED   | Results visible to employees per visibility configuration.              | This document + Doc 05 |
 
 ---
@@ -989,6 +991,190 @@ Step 4: Reviewer Fills Form
 | RO-11   | Cycle state unchanged                    | The cycle state does NOT change during reopens. FORM_ACTIVE stays FORM_ACTIVE. FORM_CLOSED stays FORM_CLOSED.                                                  |
 | RO-12   | Notification optional                    | Admin can choose whether to notify the reviewer of the reopen                                                                                                  |
 
+### 7.3 HR Review Phase (HR_REVIEW State)
+
+**Purpose:** After FORM_CLOSED, the cycle enters HR_REVIEW state. This is a **mandatory step** before publishing. It allows HR Admin to review all ratings, identify anomalies, and make justified adjustments before results become visible to employees. Ensures fairness, removes bias, and documents all decisions transparently.
+
+**When Active:** After FORM_CLOSED, when Admin clicks "Begin Review" or automatically after score calculation completes.
+
+**Access:** Admin navigates to Cycle → HR Review Dashboard (S37). Requires `hr_review.view` permission to view, `hr_review.adjust` permission to make adjustments.
+
+#### 7.3.1 HR Review Dashboard (S37)
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ HR Review: Q1 2026 360 Feedback                     [Publish Results]│
+│ Status: HR_REVIEW │ Adjustments: 3 │ Pending: 0                     │
+├──────────────────────────────────────────────────────────────────────┤
+│ SUMMARY CARDS                                                        │
+│ ┌────────┐  ┌────────┐  ┌────────┐  ┌────────┐  ┌────────────┐     │
+│ │ Total  │  │ Flagged│  │Adjusted│  │ Review │  │ Ready to   │     │
+│ │ 312    │  │ 15     │  │ 3      │  │ Pending│  │ Publish    │     │
+│ │ employ.│  │ items  │  │ adjust.│  │ 12     │  │ ✓ Yes      │     │
+│ └────────┘  └────────┘  └────────┘  └────────┘  └────────────┘     │
+├──────────────────────────────────────────────────────────────────────┤
+│ [🔍 Search employee...]  Filters: [Department ▾] [Group ▾] [Flags ▾]│
+│                                                                      │
+│ Show: [All] [Flagged Only] [Adjusted] [Reviewed] [Not Reviewed]     │
+├──────────────────────────────────────────────────────────────────────┤
+│ Employee    │ Dept    │ Group│Score │ Reviewers │ Flags   │ Actions  │
+│ John Doe    │ Engg    │ IC   │ 3.42 │ 12/12     │ —       │ [Review] │
+│ Alice Smith │ Product │ IC   │ 1.20 │ 10/10     │ ⚠ Low   │ [Review] │
+│ Bob Jones   │ Sales   │ TM   │ 3.98 │ 8/9       │ ⚠ Gap   │ [Review] │
+│ Carol Lee   │ Engg    │ IC   │ 2.10 │ 12/12     │ ⚠ Outlr │ [Review] │
+│ Dave Kim    │ HR      │ HOD  │ 3.55 │ 6/6       │ —       │ [Review] │
+│ ...                                                                  │
+├──────────────────────────────────────────────────────────────────────┤
+│ Showing 1-25 of 312                                     [< 1 2 3 >] │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+**Summary Cards:**
+
+| Card | Description |
+| --- | --- |
+| Total Employees | Total employees in this cycle |
+| Flagged Items | Employees with auto-detected anomalies (see §7.3.2) |
+| Adjusted | Number of rating adjustments made by Admin so far |
+| Review Pending | Flagged items not yet reviewed/acknowledged by Admin |
+| Ready to Publish | Whether publish is possible (all blocking checks pass) |
+
+**Auto-Flagging Rules (System-Detected Anomalies):**
+
+| Flag | Condition | Icon |
+| --- | --- | --- |
+| Low Score | Employee's final score is in the bottom 10% of all employees in the cycle | ⚠ Low |
+| High Score | Employee's final score is in the top 5% with all ratings at maximum | ⚠ High |
+| Score Gap | Difference between highest and lowest reviewer average > 2.0 (on 4-point scale) | ⚠ Gap |
+| Outlier Rating | One reviewer's average differs from other reviewers' average by > 1.5 | ⚠ Outlr |
+| Low Coverage | Employee has fewer submitted reviewers than the configured minimum | ⚠ Coverage |
+
+> **Flags are informational, not blocking.** Admin can acknowledge a flag without making adjustments. Flags help surface items worth reviewing — they do not mandate action.
+
+#### 7.3.2 Per-Employee Review Detail
+
+When Admin clicks [Review] on an employee:
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ ← Back to Review List                                                │
+│                                                                      │
+│ Review: Alice Smith (Product, IC)                                    │
+│ Original Score: 1.20 → Adjusted Score: 1.75                         │
+│ Flags: ⚠ Low Score, ⚠ Outlier Rating                                │
+├──────────────────────────────────────────────────────────────────────┤
+│ REVIEWER BREAKDOWN                                                   │
+│                                                                      │
+│ Reviewer        │ Type     │ Avg Score │ Status   │ Actions           │
+│ ─────────────────────────────────────────────────────────────────── │
+│ Ravi Mehta      │ Peer     │ 1.00      │ Active   │ [Exclude] [Edit]  │
+│ Priya Shah      │ Manager  │ 2.50      │ Active   │ [Exclude] [Edit]  │
+│ Amit Patel      │ Cross-fn │ 1.10      │ Excluded │ [Undo]            │
+│   └─ Reason: "Rating pattern inconsistent with other reviewers.     │
+│       All questions rated 1 despite positive peer feedback."        │
+│ Neha Gupta      │ Peer     │ 1.20      │ Active   │ [Exclude] [Edit]  │
+│ Self            │ Self     │ 3.00      │ N/A      │ (not in 360)      │
+│                                                                      │
+│ Score Summary:                                                       │
+│   Original: (1.00 + 2.50 + 1.10 + 1.20) / 4 = 1.20                │
+│   Adjusted: (1.00 + 2.50 + 1.20) / 3 = 1.57 (Amit excluded)       │
+├──────────────────────────────────────────────────────────────────────┤
+│ COMPETENCY BREAKDOWN                                                 │
+│ Communication: Original 1.45 → Adjusted 1.72                        │
+│ Leadership:    Original 1.10 → Adjusted 1.35                        │
+│ Technical:     Original 1.15 → Adjusted 1.40                        │
+├──────────────────────────────────────────────────────────────────────┤
+│ ADJUSTMENT HISTORY                                                   │
+│ [Mar 3, 10:15] Admin excluded Amit Patel's rating                   │
+│   Reason: "Rating pattern inconsistent..."                          │
+│   Score changed: 1.20 → 1.57                                       │
+│                                                                      │
+│ Mark as: [Reviewed ✓] [Needs Follow-up]                             │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+#### 7.3.3 Available Adjustment Actions
+
+All actions require a documented reason (minimum 10 characters). Original ratings are NEVER modified — adjustments are stored as separate records.
+
+| Action | What It Does | Use Case | Data Stored |
+| --- | --- | --- | --- |
+| **Exclude** | Remove a specific reviewer's ALL ratings for this reviewee from score calculation | Reviewer gave clearly biased, retaliatory, or malicious ratings | `rating_adjustments` record: type=EXCLUDE, reviewer_id, reviewee_id, reason, admin_id, timestamp |
+| **Override** | Change a specific reviewer's rating on a specific question to a different value | Reviewer misunderstood a question; admin has evidence of correct intent | `rating_adjustments` record: type=OVERRIDE, reviewer_id, reviewee_id, question_id, original_value, new_value, reason, admin_id, timestamp |
+| **Mark DNC** | "Do Not Consider" — semantically similar to exclude but with distinct meaning | Rating should not count due to insufficient reviewer exposure, conflict of interest, etc. | `rating_adjustments` record: type=DNC, reviewer_id, reviewee_id, reason, admin_id, timestamp |
+| **Undo** | Revert a previous adjustment, restoring original data to scoring | Admin reconsidered the adjustment | Soft-delete the adjustment record (set reverted_at, reverted_by) |
+
+#### 7.3.4 Rating Adjustments Data Model
+
+```sql
+CREATE TABLE rating_adjustments (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    cycle_id        UUID NOT NULL REFERENCES cycles(id),
+    reviewee_id     UUID NOT NULL REFERENCES employees(id),
+    reviewer_id     UUID NOT NULL REFERENCES employees(id),
+    adjustment_type VARCHAR(20) NOT NULL,          -- EXCLUDE, OVERRIDE, DNC
+    question_id     UUID REFERENCES questions(id), -- NULL for EXCLUDE/DNC (affects all questions)
+    original_value  DECIMAL(3,2),                  -- for OVERRIDE: the original rating value
+    new_value       DECIMAL(3,2),                  -- for OVERRIDE: the replacement value
+    reason          TEXT NOT NULL,                  -- minimum 10 characters
+    adjusted_by     UUID NOT NULL REFERENCES employees(id), -- admin who made the adjustment
+    adjusted_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    reverted_at     TIMESTAMPTZ,                   -- NULL if active; set when undone
+    reverted_by     UUID REFERENCES employees(id)  -- admin who reverted
+);
+
+CREATE INDEX idx_adjustments_cycle ON rating_adjustments(cycle_id);
+CREATE INDEX idx_adjustments_reviewee ON rating_adjustments(reviewee_id);
+CREATE INDEX idx_adjustments_reviewer ON rating_adjustments(reviewer_id);
+```
+
+#### 7.3.5 Score Recalculation with Adjustments
+
+When adjustments are made, scores are recalculated in real-time:
+
+```
+Adjusted Final Score = Average of (non-excluded, non-DNC reviewer averages)
+    where each reviewer's average uses override values where applicable
+
+Step 1: Filter out EXCLUDED and DNC reviewers
+Step 2: For remaining reviewers, apply OVERRIDE values (replace original rating with new_value on specific questions)
+Step 3: Recalculate each reviewer's average with adjusted ratings
+Step 4: Recalculate final score as average of adjusted reviewer averages
+Step 5: Recalculate all horizontal scores (per-competency, per-question) with same adjustments
+Step 6: Apply score-to-label mapping to all recalculated scores
+```
+
+**Recalculation is automatic and immediate.** Every adjustment action triggers a recalculation. Admin sees the adjusted score in real-time.
+
+#### 7.3.6 HR Review Business Rules
+
+| Rule ID | Rule | Detail |
+| --- | --- | --- |
+| HR-01 | Immutable originals | Original ratings are NEVER modified in the database. All adjustments are stored as separate records in `rating_adjustments` table. |
+| HR-02 | Reason required | Every adjustment must include a text reason (minimum 10 characters). No silent changes. |
+| HR-03 | Full audit trail | Who made the adjustment, when, what was changed, why. All actions logged permanently. |
+| HR-04 | Real-time recalculation | Scores are recalculated immediately as adjustments are made. Admin sees adjusted scores in real-time. |
+| HR-05 | Transparency to CXO | After publish, the FACT that HR review occurred (with adjustment count) is visible to CXO in the Admin/CXO dashboard. Individual adjustment details are visible only to HR Admin. |
+| HR-06 | Undo is reversible | Admin can undo any adjustment, restoring the original data to scoring. Undo is itself audited. |
+| HR-07 | No cascade | Excluding a reviewer for one reviewee does NOT affect their ratings for other reviewees. Each adjustment is per reviewer-reviewee pair. |
+| HR-08 | Override limits | Override value must be within the rating scale range (1-4 for default scale). Cannot override to a value outside the scale. |
+| HR-09 | Self-feedback exempt | Self-feedback ratings cannot be adjusted (they're not in the 360 score anyway). |
+| HR-10 | Mandatory before publish | Admin must enter HR_REVIEW state before publishing. Cannot skip from FORM_CLOSED directly to PUBLISHED. |
+| HR-11 | All flags reviewed | Admin must review (acknowledge or act on) all auto-flagged items before publishing. This is a soft gate — Admin can mark items as "Reviewed" without making adjustments. |
+| HR-12 | Adjustment count visible | The number of adjustments made is shown in the publish confirmation dialog and in the post-publish CXO dashboard. |
+
+#### 7.3.7 HR Review Edge Cases
+
+| # | Scenario | Behavior |
+| --- | --- | --- |
+| 7.3.7.1 | Admin excludes all reviewers for an employee | Warning: "Excluding all reviewers will result in 'Insufficient Data' for this employee. Continue?" Score becomes NULL, label = "Insufficient Data". |
+| 7.3.7.2 | Admin overrides a rating to the same value | Allowed but pointless. System accepts it (no validation against same-value overrides). |
+| 7.3.7.3 | Admin excludes a reviewer, then undoes, then excludes again | Allowed. Each action creates a new record. Full history preserved in audit trail. |
+| 7.3.7.4 | Two admins review the same employee simultaneously | Optimistic locking on adjustments. If Admin B makes an adjustment while Admin A is viewing, Admin A sees a refresh notification: "Scores updated by another admin. Click to refresh." |
+| 7.3.7.5 | Admin tries to publish with unreviewed flags | Soft block: "12 flagged items have not been reviewed. Review all flagged items before publishing." Admin can mark items as reviewed without adjusting. |
+| 7.3.7.6 | Fill-on-Behalf or Reopen happens during HR_REVIEW | Allowed. If a reopened reviewer resubmits, scores are recalculated incorporating both the new submission and existing adjustments. |
+| 7.3.7.7 | Admin wants to see what the score WOULD be if they undo an exclusion | Preview: before undoing, show "If you restore this reviewer's ratings, the score would change from X to Y." |
+
 ---
 
 ## 8. Publishing Flow
@@ -999,8 +1185,10 @@ Step 4: Reviewer Fills Form
 
 | Check                           | Detail                                                                         | Blocking?                                 |
 | ------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------- |
-| Score calculation complete      | All employee scores have been calculated                                       | Yes — cannot publish without scores      |
+| HR Review completed             | Admin has reviewed all flagged items (acknowledged or adjusted)                 | Yes — must review all flags              |
+| Score calculation complete      | All employee scores have been calculated (including adjustments)                | Yes — cannot publish without scores      |
 | No pending reopened forms       | All reopened forms have been resubmitted or their deadline has passed          | Yes — cannot publish with active reopens |
+| Adjustment summary              | X rating adjustments made during HR review (Y excludes, Z overrides, W DNC)   | Informational                             |
 | Incomplete reviews summary      | X employees have 0 submitted colleague reviews (will show "Insufficient Data") | Warning only — not blocking              |
 | Low reviewer count warning      | X employees have fewer than configured minimum reviewers who submitted         | Warning only — not blocking              |
 | Visibility configuration review | Summary of what each role will see after publishing                            | Informational                             |
@@ -1009,9 +1197,9 @@ Step 4: Reviewer Fills Form
 
 | Step                              | Detail                                                                                                                           |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Admin clicks "Publish Results" | Button available in FORM_CLOSED state only, after pre-publish checklist passes                                                   |
-| 2. Confirmation dialog            | "Publishing will make results visible to all employees per the visibility configuration. This action cannot be undone. Proceed?" |
-| 3. State transition               | Cycle moves from FORM_CLOSED → PUBLISHED                                                                                        |
+| 1. Admin clicks "Publish Results" | Button available in HR_REVIEW state only, after pre-publish checklist passes                                                      |
+| 2. Confirmation dialog            | "Publishing will make results visible to all employees per the visibility configuration. {N} rating adjustments were made during review. This action cannot be undone. Proceed?" |
+| 3. State transition               | Cycle moves from HR_REVIEW → PUBLISHED                                                                                           |
 | 4. Notifications sent             | "Results Published" email sent to all mapped employees                                                                           |
 | 5. Results accessible             | Employees can now access their results per visibility configuration                                                              |
 
@@ -1103,7 +1291,8 @@ Admin has the broadest access and the most actions throughout the cycle.
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | LAUNCHED    | Launch confirmation. Can verify reviewer mappings, timeline.                                                                                                 | View launch status. Adjust reviewer mappings and timeline (if still in LAUNCHED).                       |
 | FORM_ACTIVE | Full org-wide progress dashboard (see Section 5). Status data only — no form content visible.                                                               | Monitor progress. Send reminders. Export progress reports. Reopen submitted forms (with justification). |
-| FORM_CLOSED | Full org-wide progress + all calculated scores (numeric + label).                                                                                            | View all scores. Fill on Behalf. Reopen forms. Publish results. Generate reports. Export data.          |
+| FORM_CLOSED | Full org-wide progress + all calculated scores (numeric + label).                                                                                            | View all scores. Fill on Behalf. Reopen forms. Generate reports. Export data.                           |
+| HR_REVIEW   | HR Review Dashboard (see §7.3). Auto-flagged anomalies highlighted. All scores visible with drill-down to per-reviewer detail.                               | Review all ratings. Exclude/Override/DNC ratings with reason. Undo adjustments. Recalculate scores. Publish results. |
 | PUBLISHED   | Full unrestricted access to all data: numeric scores, reviewer identities, individual responses, comments with attribution. See doc 05 for dashboard detail. | View everything. Generate all reports. Export all data.                                                 |
 
 **Admin-Only Capabilities (not available to any other role):**
@@ -1117,7 +1306,11 @@ Admin has the broadest access and the most actions throughout the cycle.
 | Fill on Behalf                  | Fill forms for missed reviewers                      |
 | Reopen forms                    | Reopen submitted forms in FORM_ACTIVE or FORM_CLOSED |
 | Send reminders                  | Email reminders to pending reviewers                 |
-| Publish results                 | Transition cycle to PUBLISHED                        |
+| Exclude rating                  | Mark a reviewer's rating as excluded (with reason)   |
+| Override rating                 | Change a specific rating value (with reason)         |
+| Mark Do Not Consider            | Flag a rating as "do not consider" (with reason)     |
+| Undo adjustment                 | Revert any previous rating adjustment                |
+| Publish results                 | Transition cycle from HR_REVIEW to PUBLISHED         |
 | Generate all report types       | Individual, department, organization PDFs            |
 | Export raw data                 | CSV export of all response data                      |
 | Toggle numeric/label view       | Switch between label-only and numeric+label display  |
@@ -1244,6 +1437,10 @@ Admin has the broadest access and the most actions throughout the cycle.
 | PB-04   | Publishing is irreversible — PUBLISHED is a terminal state                               |
 | PB-05   | Visibility configuration is frozen at publish time                                        |
 | PB-06   | No data modifications possible after publishing                                           |
+| PB-07   | Cycle must be in HR_REVIEW state before publishing — cannot publish directly from FORM_CLOSED |
+| PB-08   | All rating adjustments (exclude/override/DNC) must have a documented reason               |
+| PB-09   | Original ratings are always preserved — adjustments stored as separate records            |
+| PB-10   | Scores must be recalculated after any rating adjustment before publishing is allowed       |
 
 ---
 
@@ -1313,6 +1510,11 @@ Admin has the broadest access and the most actions throughout the cycle.
 | SCORE_CALCULATED   | Score calculation completes                      | Cycle ID, employee count, calculation timestamp, trigger (state transition / recalculation)                       |
 | SCORE_RECALCULATED | Scores recalculated after override               | Trigger (Fill on Behalf / Reopen resubmission), affected employee ID, previous score, new score, timestamp        |
 | VISIBILITY_CHANGED | Visibility config modified during allowed states | Admin ID, before/after settings, timestamp                                                                        |
+| BEGIN_HR_REVIEW    | Cycle transitions to HR_REVIEW state             | Cycle ID, admin ID (if manual), trigger type (auto/manual), timestamp                                             |
+| RATING_EXCLUDED    | Admin excludes a reviewer's rating               | Admin ID, cycle ID, reviewee ID, reviewer ID, question ID (if per-question), reason, timestamp                    |
+| RATING_OVERRIDDEN  | Admin overrides a specific rating value          | Admin ID, cycle ID, reviewee ID, reviewer ID, question ID, original value, new value, reason, timestamp           |
+| RATING_DNC         | Admin marks rating as "do not consider"          | Admin ID, cycle ID, reviewee ID, reviewer ID, question ID (if per-question), reason, timestamp                    |
+| ADJUSTMENT_UNDONE  | Admin reverts a previous rating adjustment       | Admin ID, original adjustment ID, adjustment type, reason, timestamp                                              |
 
 ### 13.2 Audit Access & Retention
 
@@ -1355,6 +1557,9 @@ Admin has the broadest access and the most actions throughout the cycle.
 | Role-wise dashboards, analytics, comparison tools             | 05-Dashboard-Analytics-Design.md    | All         |
 | PDF reports and CSV exports                                   | 05-Dashboard-Analytics-Design.md    | Section 9   |
 | Historical trends                                             | 05-Dashboard-Analytics-Design.md    | Section 10  |
+| Authentication (Email OTP), JWT strategy                      | 06-Auth-RBAC-Design.md              | Sections 1–4 |
+| Dynamic RBAC, permission model, role management               | 06-Auth-RBAC-Design.md              | Sections 5–9 |
+| Department head management (HOD multi-dept)                   | 02-User-Management-Design.md        | Section 3.9 |
 
 ---
 
@@ -1365,6 +1570,7 @@ Admin has the broadest access and the most actions throughout the cycle.
 | 1.0     | March 2026 | Product Management | Initial document (combined journey + dashboards)                                                                                                                                                                                                                       |
 | 2.0     | March 2026 | Product Management | Split into journey (this doc) + dashboards (doc 05). Added: labels-only for IC/TM/HOD, no-trace privacy rules, configurable score-to-label mapping, admin reopen in FORM_ACTIVE, no hardcoded reopen limits, email-only notifications, colleague feedback terminology. |
 | 2.1     | March 2026 | Product Management | Added horizontal scoring dimensions: per-competency averages across all reviewers (§4.2.3), per-question averages (§4.2.4), drill-down path (§4.2.5). Expanded worked example with full scoring matrix showing both vertical and horizontal calculations (§4.2.6). Added per-question labels and per-reviewer per-question data points (§4.4). Added horizontal scoring edge cases (§4.5.9–4.5.12) and business rules (SC-09 through SC-14). |
+| 2.2     | March 2026 | Product Management | Added HR Review Phase (§7.3): HR Review Dashboard (S37), auto-flagging rules, rating adjustment actions (Exclude/Override/DNC/Undo), rating_adjustments data model, score recalculation with adjustments, 12 business rules (HR-01–HR-12), 7 edge cases. Updated state reference to include HR_REVIEW. Updated admin journey (§9.4) with HR_REVIEW row. Added publishing rules PB-07–PB-10 for HR Review gate. Added 6 HR Review audit events (§13.1). Updated cross-references with doc 06. |
 
 ---
 

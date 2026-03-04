@@ -1,8 +1,9 @@
 # Review Cycle Management Module - Detailed Design Document
 
-**Version:** 2.0
-**Date:** February 2026
+**Version:** 2.1
+**Date:** March 2026
 **Parent Document:** 01-Product-Requirements-Document.md
+**Changelog:** v2.1 — Added HR_REVIEW state to lifecycle, updated state machine and transitions, reviewer type labels in Step 4/6, overlap prevention updated
 **Status:** Ready for Engineering Review
 
 ---
@@ -1069,14 +1070,15 @@ Dialog:
                                                                Stage days expire
                                                                or Admin closes
                                                                      ▼
-┌─────────────┐               ┌──────────────┐
-│  PUBLISHED   │◄──[Admin]────│  FORM CLOSED  │
-│  (Results    │   Publishes   │  (Scores     │
-│   visible)   │              │   calculated) │
-└─────────────┘               └──────────────┘
+┌─────────────┐               ┌──────────────┐               ┌──────────────┐
+│  PUBLISHED   │◄──[Admin]────│  HR REVIEW    │◄──[Admin]────│  FORM CLOSED  │
+│  (Results    │   Publishes   │  (Admin       │   begins      │  (Scores     │
+│   visible)   │              │   reviews &   │   review       │   calculated) │
+└─────────────┘               │   adjusts)    │              └──────────────┘
+                              └──────────────┘
 ```
 
-**5 states for Phase 1.** Reviewer assignment/nomination is fully handled by Admin during wizard setup (Step 6: Map Employees) before launching the cycle.
+**6 states for Phase 1.** Reviewer assignment/nomination is fully handled by Admin during wizard setup (Step 6: Map Employees) before launching the cycle. HR_REVIEW is a mandatory step between FORM_CLOSED and PUBLISHED where Admin reviews ratings and makes justified adjustments.
 
 > **Future Compatibility:** When RM/Self-nomination is introduced, a **NOMINATION_ACTIVE** state will be inserted between LAUNCHED and FORM_ACTIVE. The current architecture supports this cleanly - LAUNCHED will transition to NOMINATION_ACTIVE instead of FORM_ACTIVE, and all downstream states remain unchanged.
 
@@ -1087,8 +1089,9 @@ Dialog:
 | **DRAFT** | Cycle is being configured via wizard. Not visible to employees. | Admin creates cycle (or saves wizard as draft) | Nothing - cycle is being set up | Edit all settings, delete cycle, save as draft |
 | **LAUNCHED** | Cycle setup is complete. Visible to employees as "upcoming". Admin can still adjust reviewer mappings before opening forms. | Admin clicks "Complete Setup" | Employees see a notification that a review cycle is starting. No forms are available yet. Admin uses this window to verify/adjust reviewer mappings if needed. | Admin can edit reviewer mappings, timeline, visibility. Employees can view cycle info only. |
 | **FORM_ACTIVE** | Forms are live. Reviewers fill surveys in parallel. | Launch date is reached + Admin clicks "Open Forms" (manual) OR auto-transition on launch date (if configured) | All mapped reviewers receive their forms via email. Form filling is open for the configured number of days. | Reviewers fill forms, save drafts, submit. Admin monitors progress, sends reminders. |
-| **FORM_CLOSED** | Form filling period ended. No more submissions. Scores being calculated. | Form filling days expire + auto-advance is ON (automatic) OR Admin clicks "Close Forms" (manual) | Pending forms are marked as Not Submitted / Missed. Score calculation triggers. | Admin reviews results, uses overrides (fill on behalf, reopen individual forms). Admin prepares to publish. |
-| **PUBLISHED** | Results visible to employees per visibility configuration. | Admin clicks "Publish Results" (always manual) | Employees can see their 360 results based on visibility config. Notifications sent. | View results, generate reports. No further edits to data. |
+| **FORM_CLOSED** | Form filling period ended. No more submissions. Scores being calculated. | Form filling days expire + auto-advance is ON (automatic) OR Admin clicks "Close Forms" (manual) | Pending forms are marked as Not Submitted / Missed. Score calculation triggers. | Admin reviews results, uses overrides (fill on behalf, reopen individual forms). Admin can begin HR review. |
+| **HR_REVIEW** | Admin reviews all ratings, identifies anomalies, and makes justified adjustments before publishing. Mandatory step between FORM_CLOSED and PUBLISHED. | Admin clicks "Begin Review" (or automatic after form close) | HR Review Dashboard (S37) is active. Admin can exclude ratings, override values, mark "Do Not Consider" — all with documented reasons. Original ratings are preserved (immutable). Scores recalculated with adjustments. | Exclude/override/DNC ratings (with reasons), undo adjustments, review per-reviewer breakdowns, recalculate scores. See doc 06 (02-End-to-End-Product-Map §7.6) for full details. |
+| **PUBLISHED** | Results visible to employees per visibility configuration. | Admin clicks "Publish Results" (always manual, from HR_REVIEW state) | Employees can see their 360 results based on visibility config. Notifications sent. | View results, generate reports. No further edits to data. |
 
 ### 5.3 Transition Rules
 
@@ -1097,7 +1100,8 @@ Dialog:
 | DRAFT | LAUNCHED | Admin clicks "Complete Setup" | All 6 wizard steps valid, no validation errors |
 | LAUNCHED | FORM_ACTIVE | Admin clicks "Open Forms" (always manual) | Launch date is today or past, reviewer mappings meet min/max requirements |
 | FORM_ACTIVE | FORM_CLOSED | Form filling days expire + auto-advance ON (auto) OR Admin clicks "Close Forms" (manual) | N/A (always allowed) |
-| FORM_CLOSED | PUBLISHED | Admin clicks "Publish" (always manual) | Score calculation complete, no pending reopened forms |
+| FORM_CLOSED | HR_REVIEW | Admin clicks "Begin Review" (or automatic) | Score calculation complete |
+| HR_REVIEW | PUBLISHED | Admin clicks "Publish" (always manual) | HR review completed, all flagged items addressed or acknowledged, no pending reopened forms |
 
 ### 5.4 Auto-Advance vs Manual Advance
 
@@ -1105,13 +1109,14 @@ Dialog:
 | --- | --- | --- |
 | LAUNCHED → FORM_ACTIVE | Always manual — no auto-open. LAUNCHED state gives Admin a verification window to review mappings and timeline before opening forms. | Admin clicks "Open Forms" when ready (on or after launch date) |
 | FORM_ACTIVE → FORM_CLOSED | Only if "Move to next stage if form is not submitted by due date" checkbox is ON | Admin clicks "Close Forms" |
-| FORM_CLOSED → PUBLISHED | Never auto (publishing is always manual) | Admin clicks "Publish Results" |
+| FORM_CLOSED → HR_REVIEW | Automatic after score calculation completes (or Admin clicks "Begin Review") | Admin clicks "Begin Review" |
+| HR_REVIEW → PUBLISHED | Never auto (publishing is always manual) | Admin clicks "Publish Results" (after review complete) |
 
 ### 5.5 Overlap Prevention
 
 | Rule | Detail |
 | --- | --- |
-| One active cycle | Only one cycle can be in LAUNCHED, FORM_ACTIVE, or FORM_CLOSED state at any time |
+| One active cycle | Only one cycle can be in LAUNCHED, FORM_ACTIVE, FORM_CLOSED, or HR_REVIEW state at any time |
 | Multiple drafts allowed | Multiple DRAFT cycles can exist simultaneously |
 | Multiple published allowed | Multiple PUBLISHED cycles can exist (historical data) |
 | Activation check | When Admin completes setup, system checks: "No other cycle is currently active. Proceed?" If another cycle is active: "Cannot launch. Cycle '{name}' is currently in {state}." |
@@ -1369,7 +1374,7 @@ Filterable table of all incomplete items:
 
 | ID    | Rule                                                                                                                 |
 | ----- | -------------------------------------------------------------------------------------------------------------------- |
-| ST-01 | Stages follow strict sequential order: Form Active → Form Closed → Published |
+| ST-01 | Stages follow strict sequential order: Form Active → Form Closed → HR Review → Published |
 | ST-02 | No stage can be skipped |
 | ST-03 | No backward transitions                                                                                              |
 | ST-04 | Auto-advance triggers only if configured ("Move to next stage" checkbox) for form filling; always manual for publish |
@@ -1424,19 +1429,20 @@ Filterable table of all incomplete items:
 
 ### 9.1 What Can Be Edited After Setup
 
-| Field / Setting             | DRAFT | LAUNCHED | FORM_ACTIVE     | FORM_CLOSED     | PUBLISHED |
-| --------------------------- | ----- | -------- | --------------- | --------------- | --------- |
-| Cycle Name                  | YES   | YES      | NO              | NO              | NO        |
-| Description                 | YES   | YES      | YES             | NO              | NO        |
-| Reviewer Types              | YES   | YES      | NO              | NO              | NO        |
-| Min/Max Limits              | YES   | YES      | NO              | NO              | NO        |
-| Question Templates          | YES   | YES      | NO              | NO              | NO        |
-| Timeline Dates/Days         | YES   | YES      | YES (remaining) | NO              | NO        |
-| Visibility Config           | YES   | YES      | YES             | YES             | NO        |
-| Employee Mapping            | YES   | YES      | NO              | NO              | NO        |
-| Reviewer Mapping            | YES   | YES      | NO              | NO              | NO        |
-| Add new reviewers mid-cycle | -     | -        | YES             | NO (use Reopen) | NO        |
-| Remove unstarted reviewers  | -     | -        | YES             | NO              | NO        |
+| Field / Setting             | DRAFT | LAUNCHED | FORM_ACTIVE     | FORM_CLOSED     | HR_REVIEW       | PUBLISHED |
+| --------------------------- | ----- | -------- | --------------- | --------------- | --------------- | --------- |
+| Cycle Name                  | YES   | YES      | NO              | NO              | NO              | NO        |
+| Description                 | YES   | YES      | YES             | NO              | NO              | NO        |
+| Reviewer Types              | YES   | YES      | NO              | NO              | NO              | NO        |
+| Min/Max Limits              | YES   | YES      | NO              | NO              | NO              | NO        |
+| Question Templates          | YES   | YES      | NO              | NO              | NO              | NO        |
+| Timeline Dates/Days         | YES   | YES      | YES (remaining) | NO              | NO              | NO        |
+| Visibility Config           | YES   | YES      | YES             | YES             | YES             | NO        |
+| Employee Mapping            | YES   | YES      | NO              | NO              | NO              | NO        |
+| Reviewer Mapping            | YES   | YES      | NO              | NO              | NO              | NO        |
+| Add new reviewers mid-cycle | -     | -        | YES             | NO (use Reopen) | NO              | NO        |
+| Remove unstarted reviewers  | -     | -        | YES             | NO              | NO              | NO        |
+| Rating adjustments          | -     | -        | -               | -               | YES (S37)       | NO        |
 
 ### 9.2 Delete Rules
 
@@ -1557,7 +1563,12 @@ This module triggers notification events. The actual delivery is handled by the 
 | FILL_ON_BEHALF     | Admin fills survey for reviewer   | Admin ID, reviewer ID, subject ID, reason, all responses |
 | REOPEN_FORM        | Admin reopens form for reviewer   | Admin ID, reviewer ID(s), reason, new deadline           |
 | SEND_REMINDER      | Ad-hoc reminder sent              | Admin ID, recipient ID, reminder type                    |
-| PUBLISH_RESULTS    | Admin publishes results           | Completion statistics, score summary                     |
+| BEGIN_HR_REVIEW    | Admin begins HR review phase      | Cycle ID, start time                                     |
+| RATING_EXCLUDED    | Admin excludes a reviewer's rating| Reviewer ID, subject ID, reason, admin ID                |
+| RATING_OVERRIDDEN  | Admin overrides a rating value    | Reviewer ID, subject ID, original value, new value, reason|
+| RATING_DNC         | Admin marks rating as DNC         | Reviewer ID, subject ID, reason, admin ID                |
+| ADJUSTMENT_UNDONE  | Admin reverts an adjustment       | Adjustment ID, admin ID                                  |
+| PUBLISH_RESULTS    | Admin publishes results           | Completion statistics, score summary, adjustment count   |
 | VISIBILITY_CHANGED | Visibility config modified        | Before/after visibility settings                         |
 | TEMPLATE_IMPORTED  | Mapping template imported         | Template ID, matched/flagged counts                      |
 | ABORT_CYCLE        | Active cycle aborted              | Admin ID, reason, state at abort time                    |

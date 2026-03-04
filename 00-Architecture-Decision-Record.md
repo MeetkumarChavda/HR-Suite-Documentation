@@ -1,8 +1,9 @@
 # HR-Suite Platform — Architecture Decision Record & First-Order Thinking
 
-**Version:** 1.0
+**Version:** 1.1
 **Date:** March 2026
 **Status:** Approved for Development
+**Changelog:** v1.1 — Auth updated to Email OTP (Phase 1), dynamic RBAC, HR_REVIEW state, department_heads + rating_adjustments tables, updated task breakdown
 
 ---
 
@@ -79,7 +80,7 @@ Every feature in this platform serves this loop.
 | Frontend         | React 18 + TypeScript          | Component-based, large ecosystem                                        |
 | Frontend Build   | Vite                           | Fast HMR, simple config                                                 |
 | UI Components    | Ant Design (antd)              | Enterprise-grade tables, forms, layouts — perfect for admin dashboards |
-| Authentication   | Microsoft O365 OAuth 2.0 / SSO | Per product requirement — employees already have O365 accounts         |
+| Authentication   | Email OTP (Phase 1), O365 SSO (Phase 2) | Phase 1: simple OTP via company email. Phase 2: O365 OAuth when ready |
 | Email            | SMTP (configurable)            | Phase 1 notifications are email-only                                    |
 | Containerization | Docker + Docker Compose        | Local dev environment                                                   |
 
@@ -96,16 +97,21 @@ Every feature in this platform serves this loop.
 
 ### ADR-005: Authentication Flow
 
+**Phase 1: Email OTP**
+
 ```
-User → O365 Login → OAuth callback → Backend validates token
-  → Backend creates/matches employee by email
+User enters company email → Backend validates employee exists + active
+  → Backend generates 6-digit OTP, sends via SMTP
+  → User enters OTP → Backend validates (5min expiry, 3 attempts max)
   → Backend issues JWT (short-lived access + refresh token)
-  → JWT contains: employee_id, email, roles[], group
+  → JWT contains: employee_id, email, permissions[], group
   → Frontend stores JWT, sends in Authorization header
   → Backend middleware extracts claims, sets context
 ```
 
-**Key Rule:** Employee email in our system MUST match their O365 email. No self-registration — HR Admin creates employees first.
+**Phase 2: O365 OAuth SSO** (future enhancement, falls back to OTP if not configured)
+
+**Key Rule:** No self-registration — HR Admin creates employees first. Employee must exist in DB before they can request an OTP.
 
 ### ADR-006: No Multi-Tenancy Simplifications
 
@@ -131,7 +137,7 @@ HR-Suite-Backend/
 ├── internal/
 │   ├── platform/                      # Shared infrastructure
 │   │   ├── database/                  # DB connection, pool, transaction helper
-│   │   ├── auth/                      # O365 OAuth, JWT creation/validation
+│   │   ├── auth/                      # Email OTP (Phase 1), O365 OAuth (Phase 2), JWT
 │   │   ├── middleware/                # Recovery, logging, CORS, auth, timeout, request-id
 │   │   ├── email/                     # Email sending (SMTP)
 │   │   ├── validator/                 # Request validation helpers
@@ -235,16 +241,23 @@ HR-Suite-UI/
 
 **Master Data (seeded, read-only via app):**
 
-- `roles` — IC, TM, HOD, CXO, HR_ADMIN
-- `groups` — IC, TM, HOD, CXO
+- `groups` — IC, TM, HOD, CXO (cycle-level classification)
 - `departments` — Engineering, Product, Sales, etc.
 - `locations` — Ahmedabad, Bangalore, etc.
 - `designations` — Software Engineer, Tech Lead, etc.
 
+**RBAC (Dynamic, managed via UI):**
+
+- `roles` — Dynamic roles created by HR Admin (system-seeded: HR_ADMIN, EMPLOYEE)
+- `permissions` — Granular permission registry (`module.action` format)
+- `role_permissions` — Many-to-many (role ↔ permission)
+- `employee_roles` — Many-to-many (employee ↔ role)
+
 **User Management:**
 
 - `employees` — Core employee data
-- `employee_roles` — Many-to-many (employee ↔ role)
+- `department_heads` — Many-to-many (employee ↔ department) for HOD multi-department support
+- `otp_codes` — OTP records for email authentication (code, email, expires_at, attempts)
 - `audit_log` — All state changes
 
 **Cycle Management:**
@@ -267,6 +280,7 @@ HR-Suite-UI/
 - `feedback_forms` — Form instances (one per reviewer-reviewee pair per cycle)
 - `feedback_responses` — Individual question responses within a form
 - `feedback_scores` — Calculated scores (per-employee, per-competency, per-question)
+- `rating_adjustments` — HR Review phase adjustments (type: EXCLUDE/OVERRIDE/DNC, reason, original preserved)
 
 **Dashboard/Reports:**
 
@@ -293,7 +307,7 @@ This is a **small scale** system. A single PostgreSQL instance and a single Go b
 
 - **In-memory caching:** Yes — for master data (roles, departments, etc.) and active cycle config. Cache-aside pattern with 5-15 min TTL. No Redis needed.
 - **Rate limiting:** Yes — in-memory token bucket. Protects auth endpoints and prevents accidental API abuse.
-- **Circuit breaker:** Yes — on O365 OAuth calls (only external dependency).
+- **Circuit breaker:** Yes — on SMTP email sends (Phase 1 external dependency). Phase 2: also on O365 OAuth.
 - **No message queue needed** (email sending via bounded goroutine pool)
 - **No read replicas needed**
 - **No CDN needed** (Vite build serves static files)
@@ -405,16 +419,19 @@ Each task is designed to be:
 | 2.8  | Master data view screens: roles, groups, departments, locations, designations (read-only tables) | All master data screens accessible    |
 | 2.9  | Organization hierarchy tree view                                                                 | Visual tree of reporting structure    |
 
-### Phase 3: Authentication
+### Phase 3: Authentication & RBAC
 
 | Task | What                                                                                     | Validation                                        |
 | ---- | ---------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| 3.1  | O365 OAuth backend: /api/v1/auth/login (redirect), /api/v1/auth/callback (exchange code) | OAuth flow redirects to Microsoft, callback works |
-| 3.2  | JWT creation: access token (15min) + refresh token (7d)                                  | Login returns JWT tokens                          |
-| 3.3  | Auth middleware: validate JWT on protected routes, extract employee context              | Unauthenticated requests return 401               |
-| 3.4  | Role-based authorization middleware                                                      | HR_ADMIN-only routes reject non-admin users       |
-| 3.5  | Frontend: login page, OAuth redirect, token storage, protected routes                    | Can log in via O365 and access the app            |
-| 3.6  | Frontend: auto-refresh token, logout                                                     | Token refresh works, logout clears session        |
+| 3.1  | OTP auth backend: POST /api/v1/auth/request-otp (send OTP), POST /api/v1/auth/verify-otp (validate) | OTP sent to email, verified correctly, rate limited |
+| 3.2  | OTP table schema + generation (6-digit, 5min expiry, 3 attempts, 5 requests/hour/email) | OTP rules enforced                                |
+| 3.3  | JWT creation: access token (15min) + refresh token (7d httpOnly cookie)                  | Verified OTP returns JWT tokens                   |
+| 3.4  | Auth middleware: validate JWT on protected routes, extract employee context              | Unauthenticated requests return 401               |
+| 3.5  | Dynamic RBAC: permissions table, role_permissions table, permission-check middleware      | Permission-based access control works             |
+| 3.6  | RBAC API: CRUD roles, assign/revoke permissions, list permissions                        | HR_ADMIN can create custom roles                  |
+| 3.7  | Frontend: login page (email input), OTP verify page, token storage, protected routes     | Can log in via Email OTP and access the app       |
+| 3.8  | Frontend: auto-refresh token, logout                                                     | Token refresh works, logout clears session        |
+| 3.9  | Frontend: Role management screen (S35), Permission assignment screen (S36)               | HR_ADMIN can manage roles and permissions via UI  |
 
 ### Phase 4: Cycle Management — Backend (Masters)
 
@@ -429,7 +446,7 @@ Each task is designed to be:
 
 | Task | What                                                                                       | Validation                                  |
 | ---- | ------------------------------------------------------------------------------------------ | ------------------------------------------- |
-| 5.1  | Cycle table schema + state machine (DRAFT→LAUNCHED→FORM_ACTIVE→FORM_CLOSED→PUBLISHED)  | Migration runs, state transitions validated |
+| 5.1  | Cycle table schema + state machine (DRAFT→LAUNCHED→FORM_ACTIVE→FORM_CLOSED→HR_REVIEW→PUBLISHED) | Migration runs, state transitions validated |
 | 5.2  | Wizard Step 1 API: Create cycle (name, dates, basic info)                                  | POST creates cycle in DRAFT state           |
 | 5.3  | Wizard Step 2 API: Select employees for cycle                                              | Add/remove employees to cycle               |
 | 5.4  | Wizard Step 3 API: Assign question templates to groups                                     | Map templates to employee groups            |
@@ -466,8 +483,10 @@ Each task is designed to be:
 | 7.9  | Score-to-label mapping                                                      | Numeric scores map to correct text labels                                    |
 | 7.10 | Admin override: Fill-on-Behalf API                                          | Admin can fill form for a reviewer                                           |
 | 7.11 | Admin override: Reopen Form API                                             | Reopen discards old, creates fresh form                                      |
-| 7.12 | Publish flow: pre-publish checklist + publish action                        | Cycle transitions to PUBLISHED, scores visible                               |
-| 7.13 | Email notifications: cycle launched, form reminders, published              | Emails sent at key touchpoints                                               |
+| 7.12 | HR Review phase: rating_adjustments schema, FORM_CLOSED→HR_REVIEW transition | HR_REVIEW state active, adjustments table ready                              |
+| 7.13 | HR Review API: exclude rating, override rating, mark DNC (with reason)      | Adjustments saved, original ratings preserved (immutable), scores recalculated |
+| 7.14 | Publish flow: pre-publish checklist + publish action (from HR_REVIEW state) | Cycle transitions to PUBLISHED, scores visible                               |
+| 7.15 | Email notifications: cycle launched, form reminders, OTP, published         | Emails sent at key touchpoints                                               |
 
 ### Phase 8: Post-Launch Journey — Frontend
 
@@ -478,7 +497,8 @@ Each task is designed to be:
 | 8.3  | Colleague feedback form page (same layout, anonymity notice)                         | Can fill and submit colleague feedback |
 | 8.4  | Admin monitoring: cycle progress dashboard (per-employee, per-department completion) | Real-time progress visibility          |
 | 8.5  | Admin override screens: fill-on-behalf, reopen form                                  | Admin override flows work              |
-| 8.6  | Publish screen: pre-publish checklist + publish button                               | Can publish cycle results              |
+| 8.6  | HR Review dashboard (S37): review ratings, exclude/override/DNC with reasons         | HR Admin can adjust ratings before publish |
+| 8.7  | Publish screen: pre-publish checklist + publish button (from HR_REVIEW state)        | Can publish cycle results              |
 
 ### Phase 9: Dashboard & Analytics
 
