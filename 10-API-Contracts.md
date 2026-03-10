@@ -1,7 +1,7 @@
 # 10 — API Contracts
 
 > Authoritative API contract for the HR-Suite 360 Feedback Platform.
-> All endpoints use REST conventions under `/api/v1/`. 76 endpoints across 11 modules.
+> All endpoints use REST conventions under `/api/v1/`. 83 endpoints across 11 modules.
 
 ---
 
@@ -482,9 +482,12 @@ Bulk import employees via CSV upload.
 
 **CSV Format:**
 ```csv
-employee_code,full_name,email,department,location,designation,group,reporting_manager_code,date_of_joining
-EMP042,Alice Johnson,alice@company.com,Engineering,Ahmedabad,Software Engineer,IC,EMP001,2026-03-01
+employee_code,full_name,email,department,location,designation,group,reporting_manager_email,date_of_joining
+EMP042,Alice Johnson,alice@company.com,Engineering/Backend,Ahmedabad,Software Engineer,IC,bob@company.com,2026-03-01
+EMP043,Bob Smith,bob@company.com,Engineering,Ahmedabad,Tech Lead,TM,,2024-06-01
 ```
+
+> **Department uses path notation:** `Engineering/Backend` resolves via `departments.path`. Top-level departments are just `Engineering`. See schema doc Section 10 for full resolution rules. `reporting_manager_email` uses email (not employee code) for human readability.
 
 **Response (200):**
 ```json
@@ -554,15 +557,133 @@ Assign roles to an employee (replaces current roles).
 
 **Auth:** Required | **Permission:** `employees.read`
 
-**Response (200):**
+Returns hierarchical department tree. Each department includes its children recursively.
+
+**Query params:**
+- `flat=true` — returns flat list instead of tree (useful for dropdowns). Each item includes `path` for display.
+
+**Response (200) — Tree (default):**
 ```json
 {
   "data": [
-    { "id": "uuid", "name": "Engineering", "code": "ENG", "is_active": true },
-    { "id": "uuid", "name": "Product", "code": "PROD", "is_active": true }
+    {
+      "id": "uuid",
+      "name": "Engineering",
+      "code": "ENG",
+      "path": "Engineering",
+      "level": 0,
+      "is_active": true,
+      "employee_count": 85,
+      "children": [
+        {
+          "id": "uuid",
+          "name": "Backend",
+          "code": "ENG-BE",
+          "path": "Engineering/Backend",
+          "level": 1,
+          "is_active": true,
+          "employee_count": 40,
+          "children": [
+            {
+              "id": "uuid",
+              "name": "API Team",
+              "code": "ENG-BE-API",
+              "path": "Engineering/Backend/API Team",
+              "level": 2,
+              "is_active": true,
+              "employee_count": 15,
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "uuid",
+          "name": "Frontend",
+          "code": "ENG-FE",
+          "path": "Engineering/Frontend",
+          "level": 1,
+          "is_active": true,
+          "employee_count": 30,
+          "children": []
+        }
+      ]
+    },
+    {
+      "id": "uuid",
+      "name": "Product",
+      "code": "PROD",
+      "path": "Product",
+      "level": 0,
+      "is_active": true,
+      "employee_count": 20,
+      "children": []
+    }
   ]
 }
 ```
+
+### 4.1a POST /departments
+
+**Auth:** Required | **Permission:** `masters.create`
+
+Create a new department (top-level or sub-department).
+
+**Request:**
+```json
+{
+  "name": "Backend",
+  "code": "ENG-BE",
+  "parent_id": "uuid-of-engineering"
+}
+```
+
+**Response (201):**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "name": "Backend",
+    "code": "ENG-BE",
+    "parent_id": "uuid-of-engineering",
+    "path": "Engineering/Backend",
+    "level": 1,
+    "is_active": true
+  }
+}
+```
+
+**Errors:**
+- `VAL_2001` — name/code missing
+- `VAL_2002` — code already exists
+- `VAL_2003` — path already exists (duplicate name under same parent)
+- `BIZ_3001` — parent_id not found or inactive
+
+### 4.1b PUT /departments/{id}
+
+**Auth:** Required | **Permission:** `masters.update`
+
+Update department name, code, or move to new parent.
+
+**Request:**
+```json
+{
+  "name": "Backend Engineering",
+  "code": "ENG-BE",
+  "parent_id": "uuid-new-parent",
+  "sort_order": 2
+}
+```
+
+> **Moving a department:** If `parent_id` changes, the system updates `path`, `path_codes`, and `level` for this department AND all descendants in a single transaction.
+
+### 4.1c PUT /departments/{id}/deactivate
+
+**Auth:** Required | **Permission:** `masters.update`
+
+Deactivate a department and all its descendants. Fails if active employees exist.
+
+**Errors:**
+- `BIZ_3002` — cannot deactivate: X active employees exist in this department or descendants
 
 ### 4.2 GET /locations
 
@@ -585,6 +706,80 @@ Same shape: `{ id, name, code, is_active }`.
   ]
 }
 ```
+
+### 4.4a GET /reviewer-types
+
+**Auth:** Required | **Permission:** `employees.read`
+
+Returns all reviewer types from the master table.
+
+**Response (200):**
+```json
+{
+  "data": [
+    { "id": "uuid", "name": "Self", "code": "self", "category": "always_included", "is_system": true, "is_active": true, "sort_order": 1 },
+    { "id": "uuid", "name": "Reporting Manager", "code": "reporting_manager", "category": "always_included", "is_system": true, "is_active": true, "sort_order": 2 },
+    { "id": "uuid", "name": "Peers", "code": "peers", "category": "nominated", "is_system": true, "is_active": true, "sort_order": 3 },
+    { "id": "uuid", "name": "Subordinates", "code": "subordinates", "category": "nominated", "is_system": true, "is_active": true, "sort_order": 4 },
+    { "id": "uuid", "name": "Cross-Functional", "code": "cross_functional", "category": "nominated", "is_system": false, "is_active": true, "sort_order": 5 }
+  ]
+}
+```
+
+### 4.4b POST /reviewer-types
+
+**Auth:** Required | **Permission:** `masters.reviewer_types`
+
+Create a custom reviewer type. System types (self, reporting_manager) are immutable.
+
+**Request:**
+```json
+{
+  "name": "External Stakeholder",
+  "code": "external_stakeholder",
+  "description": "External clients or partners",
+  "category": "custom"
+}
+```
+
+### 4.4c GET /system-settings
+
+**Auth:** Required | **Permission:** `settings.system_settings`
+
+Returns all configurable system settings.
+
+**Response (200):**
+```json
+{
+  "data": [
+    { "key": "org_timezone", "value": "Asia/Kolkata", "description": "IANA timezone for deadlines and display", "is_editable": true },
+    { "key": "org_name", "value": "Motadata", "description": "Organization name", "is_editable": true },
+    { "key": "otp_expiry_minutes", "value": 5, "description": "OTP validity window", "is_editable": true },
+    { "key": "session_access_ttl_minutes", "value": 15, "description": "JWT access token lifetime", "is_editable": true },
+    { "key": "max_import_rows", "value": 500, "description": "Max rows per CSV import", "is_editable": true }
+  ]
+}
+```
+
+### 4.4d PUT /system-settings
+
+**Auth:** Required | **Permission:** `settings.system_settings`
+
+Batch update system settings.
+
+**Request:**
+```json
+{
+  "settings": [
+    { "key": "org_timezone", "value": "Asia/Kolkata" },
+    { "key": "otp_expiry_minutes", "value": 10 }
+  ]
+}
+```
+
+**Errors:**
+- `VAL_2001` — unknown key
+- `BIZ_3001` — setting is not editable
 
 ### 4.5 GET /org-hierarchy
 

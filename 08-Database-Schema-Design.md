@@ -245,28 +245,93 @@ CREATE INDEX idx_auth_audit_log_ip
 
 ---
 
-### 3.2 User Management Module (6 tables)
+### 3.2 User Management Module (7 tables)
 
 #### Table 4: `departments`
+
+Supports unlimited nesting via `parent_id` self-reference. Uses **materialized path** (`path`) for fast descendant queries without recursive CTEs on every dashboard load.
 
 ```sql
 CREATE TABLE departments (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    parent_id       UUID REFERENCES departments(id) ON DELETE RESTRICT,  -- NULL = top-level department
     name            TEXT NOT NULL,
-    code            TEXT NOT NULL,                          -- short code (e.g., "ENG", "PROD")
+    code            TEXT NOT NULL,                          -- short code (e.g., "ENG", "ENG-BE", "ENG-BE-API")
+    level           INTEGER NOT NULL DEFAULT 0,             -- 0 = root, 1 = sub-dept, 2 = team, etc.
+    path            TEXT NOT NULL DEFAULT '',               -- materialized path: "Engineering/Backend/API Team"
+    path_codes      TEXT NOT NULL DEFAULT '',               -- code-based path: "ENG/ENG-BE/ENG-BE-API" (for CSV import resolution)
     is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    sort_order      INTEGER NOT NULL DEFAULT 0,             -- display order among siblings
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_by      UUID REFERENCES employees(id),          -- NULL for seed data
     updated_by      UUID REFERENCES employees(id),
 
-    CONSTRAINT uq_departments_name UNIQUE (name),
-    CONSTRAINT uq_departments_code UNIQUE (code)
+    CONSTRAINT uq_departments_code UNIQUE (code),
+    CONSTRAINT uq_departments_path UNIQUE (path),           -- full path must be unique (allows same name at different levels)
+    CONSTRAINT chk_departments_level CHECK (
+        (parent_id IS NULL AND level = 0) OR
+        (parent_id IS NOT NULL AND level > 0)
+    )
 );
 
 CREATE TRIGGER trg_departments_updated_at
     BEFORE UPDATE ON departments
     FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+
+-- Find children of a department (immediate sub-departments)
+CREATE INDEX idx_departments_parent
+    ON departments (parent_id)
+    WHERE is_active = TRUE;
+
+-- Find all descendants by path prefix (e.g., WHERE path LIKE 'Engineering/Backend/%')
+-- This avoids recursive CTE for dashboard rollup queries
+CREATE INDEX idx_departments_path
+    ON departments USING btree (path text_pattern_ops)
+    WHERE is_active = TRUE;
+
+-- Tree display: order siblings within a parent
+CREATE INDEX idx_departments_sibling_order
+    ON departments (parent_id, sort_order);
+```
+
+> **Path maintenance:** When a department is renamed or moved, the application layer must update `path` and `path_codes` for the department AND all its descendants in a single transaction. This is rare (admin-only, infrequent) and affects few rows, so the denormalization cost is justified by the query performance gain on every dashboard load.
+
+> **Name uniqueness:** The old `UNIQUE (name)` is replaced by `UNIQUE (path)`. This allows "Design" under "Engineering" and "Design" under "Marketing" — they have different paths: `Engineering/Design` vs `Marketing/Design`.
+
+**Example data:**
+
+| id | parent_id | name | code | level | path | path_codes |
+|---|---|---|---|---|---|---|
+| uuid-1 | NULL | Engineering | ENG | 0 | Engineering | ENG |
+| uuid-2 | uuid-1 | Backend | ENG-BE | 1 | Engineering/Backend | ENG/ENG-BE |
+| uuid-3 | uuid-1 | Frontend | ENG-FE | 1 | Engineering/Frontend | ENG/ENG-FE |
+| uuid-4 | uuid-2 | API Team | ENG-BE-API | 2 | Engineering/Backend/API Team | ENG/ENG-BE/ENG-BE-API |
+| uuid-5 | NULL | Product | PROD | 0 | Product | PROD |
+| uuid-6 | uuid-5 | Design | PROD-DES | 1 | Product/Design | PROD/PROD-DES |
+
+**Common query patterns:**
+
+```sql
+-- Get all descendants of "Engineering" (for dashboard rollup)
+SELECT * FROM departments WHERE path LIKE 'Engineering/%' OR path = 'Engineering';
+
+-- Get all employees in Engineering and ALL sub-departments
+SELECT e.* FROM employees e
+JOIN departments d ON e.department_id = d.id
+WHERE d.path LIKE 'Engineering/%' OR d.path = 'Engineering';
+
+-- Get immediate children only (for tree UI)
+SELECT * FROM departments WHERE parent_id = $1 ORDER BY sort_order;
+
+-- Get ancestors (breadcrumb): split path by '/' and lookup
+-- Or use recursive CTE (rare, only for breadcrumb display):
+WITH RECURSIVE ancestors AS (
+    SELECT * FROM departments WHERE id = $1
+    UNION ALL
+    SELECT d.* FROM departments d JOIN ancestors a ON d.id = a.parent_id
+)
+SELECT * FROM ancestors ORDER BY level;
 ```
 
 #### Table 5: `locations`
@@ -338,7 +403,39 @@ CREATE TRIGGER trg_groups_updated_at
     FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 ```
 
-#### Table 8: `employees`
+#### Table 8: `reviewer_types`
+
+Master lookup for reviewer relationship types. Referenced by cycle mappings, form instances, and score calculations. **Eliminates free-text reviewer_type across 4+ tables.**
+
+```sql
+CREATE TABLE reviewer_types (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name            TEXT NOT NULL,                          -- "Self", "Reporting Manager", "Peers", "Subordinates"
+    code            TEXT NOT NULL,                          -- "self", "reporting_manager", "peers", "subordinates"
+    description     TEXT NOT NULL DEFAULT '',
+    category        TEXT NOT NULL CHECK (category IN ('always_included', 'nominated', 'custom')),
+    is_system       BOOLEAN NOT NULL DEFAULT FALSE,         -- TRUE for self, reporting_manager (immutable)
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    sort_order      INTEGER NOT NULL DEFAULT 0,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by      UUID REFERENCES employees(id),
+    updated_by      UUID REFERENCES employees(id),
+
+    CONSTRAINT uq_reviewer_types_name UNIQUE (name),
+    CONSTRAINT uq_reviewer_types_code UNIQUE (code)
+);
+
+CREATE TRIGGER trg_reviewer_types_updated_at
+    BEFORE UPDATE ON reviewer_types
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+```
+
+> **Why `code` as the FK target (not UUID)?** `reviewer_type` appears in JSONB configs (`cycles.reviewer_types_config`), score aggregation queries, and dashboard groupings. Using human-readable codes like `"peers"` keeps queries readable and JSONB configs understandable. The UNIQUE constraint on `code` allows it to serve as a FK target.
+
+---
+
+#### Table 9: `employees`
 
 Core employee table. Central entity referenced by most other tables.
 
@@ -354,6 +451,7 @@ CREATE TABLE employees (
     group_id            UUID NOT NULL REFERENCES groups(id) ON DELETE RESTRICT,
     reporting_manager_id UUID REFERENCES employees(id) ON DELETE RESTRICT,  -- NULL for top-level (CXO)
     date_of_joining     TIMESTAMPTZ NOT NULL,
+    timezone            TEXT NOT NULL DEFAULT 'Asia/Kolkata',   -- IANA timezone (e.g., "Asia/Kolkata", "America/New_York")
     status              TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'archived')),
     deleted_at          TIMESTAMPTZ,                        -- set when archived (soft delete)
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -401,9 +499,11 @@ CREATE INDEX idx_employees_cursor
     WHERE deleted_at IS NULL;
 ```
 
-#### Table 9: `department_heads`
+#### Table 10: `department_heads`
 
-Many-to-many: one HOD can head multiple departments.
+Many-to-many: one HOD can head multiple departments (at any level in the hierarchy).
+
+**Cascading visibility rule:** HOD of a department automatically sees data for ALL descendant sub-departments. This is enforced in the application layer using the department's `path` for descendant queries — NOT by creating extra rows in this table.
 
 ```sql
 CREATE TABLE department_heads (
@@ -425,11 +525,18 @@ CREATE INDEX idx_department_heads_department
     ON department_heads (department_id);
 ```
 
+> **Cascading visibility example:**
+> - Priya is HOD of "Engineering" (`department_heads` row: Priya → Engineering)
+> - Rahul is HOD of "Backend" (`department_heads` row: Rahul → Backend)
+> - Dashboard query for Priya: `SELECT ... FROM departments WHERE path LIKE 'Engineering/%' OR path = 'Engineering'` → sees Engineering + Backend + Frontend + QA + all teams
+> - Dashboard query for Rahul: `SELECT ... FROM departments WHERE path LIKE 'Engineering/Backend/%' OR path = 'Engineering/Backend'` → sees Backend + API Team + Data Team only
+> - **No extra rows needed** in `department_heads` — the `path` column on `departments` does the work
+
 ---
 
 ### 3.3 RBAC Module (4 tables)
 
-#### Table 10: `permissions`
+#### Table 11: `permissions`
 
 30 granular permissions in `module.action` format.
 
@@ -445,7 +552,7 @@ CREATE TABLE permissions (
 );
 ```
 
-#### Table 11: `roles`
+#### Table 12: `roles`
 
 System roles (HR_ADMIN, EMPLOYEE) + custom admin-created roles.
 
@@ -470,7 +577,7 @@ CREATE TRIGGER trg_roles_updated_at
     FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 ```
 
-#### Table 12: `role_permissions`
+#### Table 13: `role_permissions`
 
 Many-to-many: which permissions are assigned to which role.
 
@@ -489,7 +596,7 @@ CREATE INDEX idx_role_permissions_permission
     ON role_permissions (permission_id);
 ```
 
-#### Table 13: `employee_roles`
+#### Table 14: `employee_roles`
 
 Many-to-many: which roles are assigned to which employee. Every employee must have at least the EMPLOYEE role (enforced in application layer).
 
@@ -512,7 +619,7 @@ CREATE INDEX idx_employee_roles_role
 
 ### 3.4 Master Modules (8 tables)
 
-#### Table 14: `competencies`
+#### Table 15: `competencies`
 
 Competency categories used in question templates and score aggregation.
 
@@ -542,7 +649,7 @@ CREATE UNIQUE INDEX idx_competencies_name_active
     WHERE deleted_at IS NULL;
 ```
 
-#### Table 15: `rating_scales`
+#### Table 16: `rating_scales`
 
 Rating scale definitions. Default is a 4-point impact scale.
 
@@ -575,7 +682,7 @@ CREATE UNIQUE INDEX idx_rating_scales_name_active
     WHERE deleted_at IS NULL;
 ```
 
-#### Table 16: `rating_scale_options`
+#### Table 17: `rating_scale_options`
 
 Individual rating options within a scale (value, label, color).
 
@@ -604,7 +711,7 @@ CREATE TRIGGER trg_rating_scale_options_updated_at
     FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 ```
 
-#### Table 17: `question_templates`
+#### Table 18: `question_templates`
 
 Reusable question template packages. Each contains per-group question sets.
 
@@ -632,7 +739,7 @@ CREATE UNIQUE INDEX idx_question_templates_name_active
     WHERE deleted_at IS NULL;
 ```
 
-#### Table 18: `question_template_sets`
+#### Table 19: `question_template_sets`
 
 Per-group question sets within a template (IC set, TM set, HOD set).
 
@@ -653,7 +760,7 @@ CREATE TRIGGER trg_question_template_sets_updated_at
     FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 ```
 
-#### Table 19: `questions`
+#### Table 20: `questions`
 
 Individual questions within a template set, each mapped to a competency.
 
@@ -684,7 +791,7 @@ CREATE INDEX idx_questions_competency
     WHERE is_active = TRUE;
 ```
 
-#### Table 20: `mapping_templates`
+#### Table 21: `mapping_templates`
 
 Reusable reviewer mapping templates. Can be imported into cycles.
 
@@ -711,7 +818,7 @@ CREATE UNIQUE INDEX idx_mapping_templates_name_active
     WHERE deleted_at IS NULL;
 ```
 
-#### Table 21: `mapping_template_entries`
+#### Table 22: `mapping_template_entries`
 
 Individual reviewer assignments within a mapping template.
 
@@ -721,7 +828,7 @@ CREATE TABLE mapping_template_entries (
     mapping_template_id     UUID NOT NULL REFERENCES mapping_templates(id) ON DELETE CASCADE,
     employee_id             UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
     reviewer_id             UUID NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
-    reviewer_type           TEXT NOT NULL,                  -- "self", "reporting_manager", "peers", etc.
+    reviewer_type           TEXT NOT NULL REFERENCES reviewer_types(code),  -- FK to master lookup
     created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
 
     CONSTRAINT uq_mapping_entries_unique_assignment
@@ -741,7 +848,7 @@ CREATE INDEX idx_mapping_entries_reviewer
 
 ### 3.5 Cycle Management Module (6 tables)
 
-#### Table 22: `cycles`
+#### Table 23: `cycles`
 
 Core cycle entity with 6-state machine.
 
@@ -802,7 +909,7 @@ CREATE INDEX idx_cycles_cursor
     ON cycles (created_at, id);
 ```
 
-#### Table 23: `cycle_timelines`
+#### Table 24: `cycle_timelines`
 
 Timeline configuration for a cycle (1:1 with cycles).
 
@@ -830,7 +937,7 @@ CREATE TRIGGER trg_cycle_timelines_updated_at
     FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 ```
 
-#### Table 24: `cycle_participants`
+#### Table 25: `cycle_participants`
 
 Employees assigned to a cycle with their cycle-specific group (may differ from permanent group).
 
@@ -860,7 +967,7 @@ CREATE INDEX idx_cycle_participants_group
     ON cycle_participants (cycle_id, assigned_group_id);
 ```
 
-#### Table 25: `cycle_question_sets`
+#### Table 26: `cycle_question_sets`
 
 Which question template is used for each group in a cycle.
 
@@ -883,7 +990,7 @@ CREATE TRIGGER trg_cycle_question_sets_updated_at
     FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 ```
 
-#### Table 26: `cycle_reviewer_mappings`
+#### Table 27: `cycle_reviewer_mappings`
 
 Actual reviewer-reviewee assignments for a cycle. Created in wizard step 6 or imported from mapping template.
 
@@ -893,7 +1000,7 @@ CREATE TABLE cycle_reviewer_mappings (
     cycle_id        UUID NOT NULL REFERENCES cycles(id) ON DELETE CASCADE,
     reviewee_id     UUID NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
     reviewer_id     UUID NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
-    reviewer_type   TEXT NOT NULL,                          -- "self", "reporting_manager", "peers", etc.
+    reviewer_type   TEXT NOT NULL REFERENCES reviewer_types(code),  -- FK to master lookup
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_by      UUID REFERENCES employees(id),
 
@@ -914,7 +1021,7 @@ CREATE INDEX idx_cycle_reviewer_mappings_type
     ON cycle_reviewer_mappings (cycle_id, reviewer_type);
 ```
 
-#### Table 27: `cycle_visibility_config`
+#### Table 28: `cycle_visibility_config`
 
 Per-role visibility settings for a cycle (1:1 with cycles). Stored as JSONB for flexibility.
 
@@ -954,7 +1061,7 @@ CREATE TRIGGER trg_cycle_visibility_config_updated_at
 
 ### 3.6 Feedback & Scoring Module (3 tables)
 
-#### Table 28: `form_instances`
+#### Table 29: `form_instances`
 
 One form per reviewer-reviewee pair per cycle. Generated on cycle launch.
 
@@ -965,7 +1072,7 @@ CREATE TABLE form_instances (
     reviewer_id                 UUID NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
     reviewee_id                 UUID NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
     form_type                   TEXT NOT NULL CHECK (form_type IN ('self', 'colleague')),
-    reviewer_type               TEXT NOT NULL,              -- matches cycle_reviewer_mappings.reviewer_type
+    reviewer_type               TEXT NOT NULL REFERENCES reviewer_types(code),  -- FK to master lookup
     status                      TEXT NOT NULL DEFAULT 'not_started' CHECK (status IN (
                                     'not_started', 'in_progress', 'submitted', 'missed'
                                 )),
@@ -1010,7 +1117,7 @@ CREATE INDEX idx_form_instances_cycle_reviewee
     ON form_instances (cycle_id, reviewee_id);
 ```
 
-#### Table 29: `form_responses`
+#### Table 30: `form_responses`
 
 Individual question responses within a form instance. Draft responses updated in place; finalized on submit.
 
@@ -1035,7 +1142,7 @@ CREATE TRIGGER trg_form_responses_updated_at
     FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 ```
 
-#### Table 30: `calculated_scores`
+#### Table 31: `calculated_scores`
 
 Pre-computed scores for dashboard queries. Recalculated on form submission and HR review adjustments.
 
@@ -1051,7 +1158,7 @@ CREATE TABLE calculated_scores (
                         'competency_reviewer_type'          -- competency × reviewer_type
                     )),
     competency_id   UUID REFERENCES competencies(id),       -- populated for competency, competency_reviewer_type
-    reviewer_type   TEXT,                                   -- populated for reviewer_type, competency_reviewer_type
+    reviewer_type   TEXT REFERENCES reviewer_types(code),    -- populated for reviewer_type, competency_reviewer_type
     score           NUMERIC(5,2) NOT NULL,
     score_label     TEXT,                                   -- mapped label (e.g., "Outstanding Impact")
     response_count  INTEGER NOT NULL DEFAULT 0,             -- number of responses contributing
@@ -1080,7 +1187,7 @@ CREATE UNIQUE INDEX idx_calculated_scores_unique
 
 ### 3.7 HR Review Module (1 table)
 
-#### Table 31: `rating_adjustments`
+#### Table 32: `rating_adjustments`
 
 Admin rating adjustments during HR_REVIEW phase. Original ratings are never modified — adjustments are stored separately.
 
@@ -1118,7 +1225,7 @@ CREATE INDEX idx_rating_adjustments_form
 
 ### 3.8 Notifications Module (2 tables)
 
-#### Table 32: `notification_templates`
+#### Table 33: `notification_templates`
 
 Reusable email/notification templates.
 
@@ -1142,7 +1249,7 @@ CREATE TRIGGER trg_notification_templates_updated_at
     FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 ```
 
-#### Table 33: `notification_log`
+#### Table 34: `notification_log`
 
 Record of all sent notifications.
 
@@ -1161,9 +1268,13 @@ CREATE TABLE notification_log (
     sent_at                 TIMESTAMPTZ,
     error_message           TEXT,
     metadata                JSONB DEFAULT '{}',             -- additional context (e.g., retry count)
-    created_at              TIMESTAMPTZ NOT NULL DEFAULT now()
-    -- Immutable: no updated_at (status is set once on send attempt)
+    created_at              TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at              TIMESTAMPTZ NOT NULL DEFAULT now()  -- tracks when status changed (pending → sent/failed)
 );
+
+CREATE TRIGGER trg_notification_log_updated_at
+    BEFORE UPDATE ON notification_log
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at();
 
 -- Find notifications for a recipient (notification inbox)
 CREATE INDEX idx_notification_log_recipient
@@ -1183,7 +1294,7 @@ CREATE INDEX idx_notification_log_throttle
 
 ### 3.9 Audit Module (1 table)
 
-#### Table 34: `audit_log`
+#### Table 35: `audit_log`
 
 System-wide audit trail for all state-changing operations. Immutable.
 
@@ -1220,10 +1331,46 @@ CREATE INDEX idx_audit_log_created
 
 ---
 
+### 3.10 System Configuration (1 table)
+
+#### Table 36: `system_settings`
+
+Key-value store for org-level configuration. Eliminates hardcoded constants (timezone, org name, default locale, feature flags). Admin-editable via settings UI.
+
+```sql
+CREATE TABLE system_settings (
+    key             TEXT PRIMARY KEY,                       -- "org_timezone", "org_name", "default_locale", etc.
+    value           JSONB NOT NULL,                        -- flexible: string, number, object, array
+    description     TEXT NOT NULL DEFAULT '',
+    is_editable     BOOLEAN NOT NULL DEFAULT TRUE,         -- FALSE for system-critical settings
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by      UUID REFERENCES employees(id)
+);
+
+CREATE TRIGGER trg_system_settings_updated_at
+    BEFORE UPDATE ON system_settings
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at();
+```
+
+> **Usage examples:**
+> - `org_timezone`: `"Asia/Kolkata"` — used for deadline display, stage transitions, reminder scheduling
+> - `org_name`: `"Motadata"` — used in email templates, PDF reports
+> - `default_locale`: `"en-IN"` — date/number formatting
+> - `max_import_rows`: `500` — configurable import limit (not hardcoded)
+> - `otp_expiry_minutes`: `5` — OTP validity window
+> - `otp_max_attempts`: `3` — max OTP verification attempts
+> - `session_access_ttl_minutes`: `15` — JWT access token TTL
+> - `session_refresh_ttl_days`: `7` — JWT refresh token TTL
+
+---
+
 ## 4. Index Strategy Summary
 
 | Table | Index | Type | Purpose |
 |---|---|---|---|
+| departments | `(parent_id) WHERE is_active` | Partial | Find children of a department |
+| departments | `(path text_pattern_ops) WHERE is_active` | Partial | Descendant queries via path prefix |
+| departments | `(parent_id, sort_order)` | Standard | Sibling ordering for tree display |
 | otp_codes | `(email, created_at DESC) WHERE NOT used AND NOT superseded` | Partial | Active OTP lookup |
 | refresh_tokens | `(token_hash)` | Unique | Token verification |
 | refresh_tokens | `(family_id) WHERE NOT revoked` | Partial | Theft detection |
@@ -1264,7 +1411,18 @@ INSERT INTO groups (id, name, code, description, is_system, sort_order) VALUES
     (gen_random_uuid(), 'CXO',                    'CXO','C-suite / top leadership',                TRUE, 4);
 ```
 
-### 5.2 System Roles
+### 5.2 System Reviewer Types
+
+```sql
+INSERT INTO reviewer_types (id, name, code, description, category, is_system, sort_order) VALUES
+    (gen_random_uuid(), 'Self',               'self',               'Employee self-assessment',                    'always_included', TRUE, 1),
+    (gen_random_uuid(), 'Reporting Manager',   'reporting_manager',  'Direct manager reviews the employee',         'always_included', TRUE, 2),
+    (gen_random_uuid(), 'Peers',              'peers',              'Same-level colleagues',                       'nominated',       TRUE, 3),
+    (gen_random_uuid(), 'Subordinates',        'subordinates',       'Direct reports of the person being reviewed', 'nominated',       TRUE, 4),
+    (gen_random_uuid(), 'Cross-Functional',    'cross_functional',   'Peers from different departments',            'nominated',       FALSE, 5);
+```
+
+### 5.3 System Roles
 
 ```sql
 INSERT INTO roles (id, name, description, is_system) VALUES
@@ -1272,7 +1430,7 @@ INSERT INTO roles (id, name, description, is_system) VALUES
     (gen_random_uuid(), 'EMPLOYEE', 'Base role for all authenticated employees',  TRUE);
 ```
 
-### 5.3 Permissions (30)
+### 5.4 Permissions (35)
 
 ```sql
 INSERT INTO permissions (id, module, action, description) VALUES
@@ -1305,24 +1463,29 @@ INSERT INTO permissions (id, module, action, description) VALUES
     -- dashboard (4)
     (gen_random_uuid(), 'dashboard', 'view_own',        'View own feedback results'),
     (gen_random_uuid(), 'dashboard', 'view_team',       'View direct reports results'),
-    (gen_random_uuid(), 'dashboard', 'view_department', 'View department-wide results'),
+    (gen_random_uuid(), 'dashboard', 'view_department', 'View department-wide results (includes sub-departments)'),
     (gen_random_uuid(), 'dashboard', 'view_org',        'View organization-wide results'),
 
     -- reports (2)
     (gen_random_uuid(), 'reports', 'generate',   'Generate PDF/detailed reports'),
     (gen_random_uuid(), 'reports', 'export_csv', 'Export data to CSV'),
 
-    -- masters (3)
-    (gen_random_uuid(), 'masters', 'create', 'Create master data (competencies, scales, templates)'),
-    (gen_random_uuid(), 'masters', 'update', 'Edit master data'),
-    (gen_random_uuid(), 'masters', 'delete', 'Delete/deactivate master data'),
+    -- masters (7) — cycle masters + admin-editable lookup data
+    (gen_random_uuid(), 'masters', 'create',         'Create cycle master data (competencies, scales, templates)'),
+    (gen_random_uuid(), 'masters', 'update',         'Edit cycle master data'),
+    (gen_random_uuid(), 'masters', 'delete',         'Delete/deactivate cycle master data'),
+    (gen_random_uuid(), 'masters', 'departments',    'CRUD department hierarchy (create sub-departments, edit, reorder, deactivate)'),
+    (gen_random_uuid(), 'masters', 'locations',      'CRUD location master data'),
+    (gen_random_uuid(), 'masters', 'designations',   'CRUD designation master data'),
+    (gen_random_uuid(), 'masters', 'reviewer_types', 'CRUD reviewer type master data (add custom types)'),
 
-    -- settings (2)
-    (gen_random_uuid(), 'settings', 'roles',       'Manage roles'),
-    (gen_random_uuid(), 'settings', 'permissions', 'Assign permissions to roles');
+    -- settings (3)
+    (gen_random_uuid(), 'settings', 'roles',           'Manage roles'),
+    (gen_random_uuid(), 'settings', 'permissions',     'Assign permissions to roles'),
+    (gen_random_uuid(), 'settings', 'system_settings', 'Manage org-level configuration (timezone, OTP expiry, JWT TTLs)');
 ```
 
-### 5.4 Default Role-Permission Assignments
+### 5.5 Default Role-Permission Assignments
 
 ```sql
 -- HR_ADMIN gets all 30 permissions
@@ -1344,7 +1507,7 @@ WHERE r.name = 'EMPLOYEE'
   );
 ```
 
-### 5.5 Default Rating Scale
+### 5.6 Default Rating Scale
 
 ```sql
 -- Insert the default 4-point impact scale
@@ -1364,7 +1527,7 @@ FROM scale,
 ) AS v(numeric_value, label, description, color_hex, sort_order);
 ```
 
-### 5.6 Default Notification Templates
+### 5.7 Default Notification Templates
 
 ```sql
 INSERT INTO notification_templates (id, code, name, subject_template, body_template, channel) VALUES
@@ -1388,6 +1551,22 @@ INSERT INTO notification_templates (id, code, name, subject_template, body_templ
      'email');
 ```
 
+### 5.8 System Settings
+
+```sql
+INSERT INTO system_settings (key, value, description, is_editable) VALUES
+    ('org_timezone',              '"Asia/Kolkata"',                  'IANA timezone for deadlines, reminders, and display',       TRUE),
+    ('org_name',                  '"Motadata"',                      'Organization name (used in emails, reports)',                TRUE),
+    ('default_locale',            '"en-IN"',                         'Default locale for date/number formatting',                 TRUE),
+    ('max_import_rows',           '500',                             'Maximum rows allowed in CSV bulk import',                   TRUE),
+    ('otp_expiry_minutes',        '5',                               'OTP validity window in minutes',                            TRUE),
+    ('otp_max_attempts',          '3',                               'Maximum OTP verification attempts before lockout',          TRUE),
+    ('otp_rate_limit_per_hour',   '5',                               'Maximum OTP requests per email per hour',                   TRUE),
+    ('session_access_ttl_minutes','15',                              'JWT access token lifetime in minutes',                      TRUE),
+    ('session_refresh_ttl_days',  '7',                               'JWT refresh token lifetime in days',                        TRUE),
+    ('ad_hoc_reminder_cooldown_hours', '24',                         'Minimum hours between ad-hoc reminders per person',         TRUE);
+```
+
 ---
 
 ## 6. Migration File Mapping
@@ -1396,17 +1575,18 @@ INSERT INTO notification_templates (id, code, name, subject_template, body_templ
 |---|---|---|
 | `000001_create_extensions` | — | Enables `pgcrypto` (gen_random_uuid) |
 | `000002_create_functions` | — | Creates `update_updated_at()` trigger function |
-| `000003_create_lookup_tables` | departments, locations, designations, groups | None |
+| `000003_create_lookup_tables` | departments, locations, designations, groups, reviewer_types | None |
 | `000004_create_employees` | employees, department_heads | lookup tables |
 | `000005_create_auth_tables` | otp_codes, refresh_tokens, auth_audit_log | employees |
 | `000006_create_rbac_tables` | permissions, roles, role_permissions, employee_roles | employees |
-| `000007_create_master_tables` | competencies, rating_scales, rating_scale_options, question_templates, question_template_sets, questions, mapping_templates, mapping_template_entries | employees, groups |
-| `000008_create_cycle_tables` | cycles, cycle_timelines, cycle_participants, cycle_question_sets, cycle_reviewer_mappings, cycle_visibility_config | employees, groups, question_templates |
-| `000009_create_feedback_tables` | form_instances, form_responses, calculated_scores | cycles, employees, questions, competencies |
+| `000007_create_master_tables` | competencies, rating_scales, rating_scale_options, question_templates, question_template_sets, questions, mapping_templates, mapping_template_entries | employees, groups, reviewer_types |
+| `000008_create_cycle_tables` | cycles, cycle_timelines, cycle_participants, cycle_question_sets, cycle_reviewer_mappings, cycle_visibility_config | employees, groups, question_templates, reviewer_types |
+| `000009_create_feedback_tables` | form_instances, form_responses, calculated_scores | cycles, employees, questions, competencies, reviewer_types |
 | `000010_create_review_tables` | rating_adjustments | cycles, form_instances, questions, employees |
 | `000011_create_notification_tables` | notification_templates, notification_log | employees, cycles |
 | `000012_create_audit_table` | audit_log | employees |
-| `000013_seed_data` | — | Seeds groups, roles, permissions, role_permissions, rating scale, notification templates |
+| `000013_create_system_settings` | system_settings | employees |
+| `000014_seed_data` | — | Seeds groups, reviewer_types, roles, permissions, role_permissions, rating scale, notification templates, system_settings |
 
 Each migration has a corresponding `.up.sql` and `.down.sql` file.
 
@@ -1466,7 +1646,7 @@ WHERE id = $3 AND version = $4;
 | Module | Count | Tables |
 |---|---|---|
 | Auth | 3 | otp_codes, refresh_tokens, auth_audit_log |
-| User Management | 6 | departments, locations, designations, groups, employees, department_heads |
+| User Management | 7 | departments, locations, designations, groups, reviewer_types, employees, department_heads |
 | RBAC | 4 | permissions, roles, role_permissions, employee_roles |
 | Master Modules | 8 | competencies, rating_scales, rating_scale_options, question_templates, question_template_sets, questions, mapping_templates, mapping_template_entries |
 | Cycle Management | 6 | cycles, cycle_timelines, cycle_participants, cycle_question_sets, cycle_reviewer_mappings, cycle_visibility_config |
@@ -1474,4 +1654,43 @@ WHERE id = $3 AND version = $4;
 | HR Review | 1 | rating_adjustments |
 | Notifications | 2 | notification_templates, notification_log |
 | Audit | 1 | audit_log |
-| **Total** | **34** | |
+| System Config | 1 | system_settings |
+| **Total** | **36** | |
+
+---
+
+## 10. Import/Export: Name-to-UUID Resolution Strategy
+
+Employee CSV import uses **human-readable names** (not UUIDs, not codes). The system resolves names to UUIDs during validation.
+
+### CSV Template (Export Format = Import Format)
+
+```csv
+employee_code,full_name,email,department,designation,location,group,reporting_manager_email,date_of_joining
+EMP001,Rahul Sharma,rahul@motadata.com,Engineering/Backend,Senior Developer,Ahmedabad,IC,priya@motadata.com,2023-01-15
+EMP002,Priya Patel,priya@motadata.com,Engineering,Tech Lead,Ahmedabad,TM,,2021-06-01
+EMP003,Sita Verma,sita@motadata.com,Engineering/Backend/API Team,Developer,Ahmedabad,IC,rahul@motadata.com,2024-03-01
+```
+
+> **Department uses path notation:** `Engineering/Backend` means the "Backend" sub-department under "Engineering". Top-level departments are just `Engineering`. This matches the `departments.path` column directly.
+
+### Resolution Rules
+
+| CSV Column | Resolves To | Lookup Query | On Not Found |
+|---|---|---|---|
+| `department` | `departments.id` | `WHERE path = $1 AND is_active = TRUE` (exact path match) | **Reject row** with suggestion: "Did you mean 'Engineering/Backend'?" and list available paths |
+| `designation` | `designations.id` | `WHERE name = $1 AND is_active = TRUE` | **Reject row** with available options listed |
+| `location` | `locations.id` | `WHERE name = $1 AND is_active = TRUE` | **Reject row** with available options listed |
+| `group` | `groups.id` | `WHERE code = $1` (IC/TM/HOD/CXO) | **Reject row** — groups are system-defined |
+| `reporting_manager_email` | `employees.id` | `WHERE email = $1 AND status = 'active'` | **Reject row** — manager must exist first |
+
+### Key Rules
+- **Path notation for departments** — `Engineering/Backend/API Team` resolves via `departments.path` column (exact match, case-insensitive)
+- **Case-insensitive matching** for all name lookups (`LOWER(name) = LOWER($1)`, `LOWER(path) = LOWER($1)`)
+- **Reject unknown, never auto-create** — admin must create master data (including sub-departments) first via Master Data screen (S08)
+- **All-or-nothing** — if ANY row fails validation, zero rows are imported
+- **Max 500 rows** per file (configurable via `system_settings.max_import_rows`)
+- **Email is the match key** for updates — if email exists, treat as update; if new, treat as create
+- **Circular reporting detection** — validate that no import creates A→B→A manager chains
+- **Fuzzy suggestions** — on name mismatch, use Levenshtein distance to suggest closest match from all department paths
+- **Export always uses full path** — even if employee is in a top-level department, export shows `Engineering` (not just name). This ensures round-trip: export → edit → re-import works without ambiguity

@@ -667,15 +667,15 @@ During cycle creation → Review Form step:
 | In-progress forms                  | Number of forms with saved drafts                                          |
 | Missed forms                       | Number of forms not submitted before deadline (FORM_CLOSED only)           |
 
-#### 5.1.2 Department Breakdown
+#### 5.1.2 Department Breakdown (Hierarchical)
 
 | Column                        | Detail                                              |
 | ----------------------------- | --------------------------------------------------- |
-| Department name               | Name of department                                  |
-| Total employees               | Employees in this department included in the cycle  |
-| Self-feedback completion      | X of Y submitted (count + percentage)               |
-| Colleague feedback completion | X of Y submitted (count + percentage)               |
-| Overall completion %          | Combined percentage                                 |
+| Department name (tree, expandable) | Department hierarchy with expand/collapse. Top-level departments show first. Click expand to see sub-departments inline. Indented by level. |
+| Total employees               | Employees in this department + all descendants included in the cycle |
+| Self-feedback completion      | X of Y submitted (count + percentage, rolled up from descendants) |
+| Colleague feedback completion | X of Y submitted (count + percentage, rolled up from descendants) |
+| Overall completion %          | Combined percentage (includes all descendants)      |
 | Status indicator              | On Track / At Risk / Behind (see calculation below) |
 
 **Status Calculation:**
@@ -686,7 +686,7 @@ During cycle creation → Review Form step:
 | At Risk  | 10–25% below expected linear progress             |
 | Behind   | More than 25% below expected progress              |
 
-Admin can click into any department to see employee-level detail.
+Admin can click into any department or sub-department to drill down. Breadcrumb navigation: Org → Engineering → Backend → employee-level detail.
 
 #### 5.1.3 Employee-Level Detail
 

@@ -241,10 +241,14 @@ HR-Suite-UI/
 
 **Master Data (seeded, read-only via app):**
 
-- `groups` — IC, TM, HOD, CXO (cycle-level classification)
-- `departments` — Engineering, Product, Sales, etc.
-- `locations` — Ahmedabad, Bangalore, etc.
-- `designations` — Software Engineer, Tech Lead, etc.
+- `groups` — IC, TM, HOD, CXO (cycle-level classification, system-defined, immutable)
+
+**Master Data (seeded, admin-editable via UI):**
+
+- `departments` — Hierarchical tree (parent_id, level, path, path_codes). Supports unlimited nesting (dept → sub-dept → team). Admin creates/edits/reorders/deactivates via UI.
+- `locations` — Ahmedabad, Bangalore, etc. Admin CRUD via UI.
+- `designations` — Software Engineer, Tech Lead, etc. Admin CRUD via UI.
+- `reviewer_types` — Self, Reporting Manager, Peers, Subordinates, Cross-Functional. Code-based FK target referenced by 4+ tables.
 
 **RBAC (Dynamic, managed via UI):**
 
@@ -255,10 +259,14 @@ HR-Suite-UI/
 
 **User Management:**
 
-- `employees` — Core employee data
-- `department_heads` — Many-to-many (employee ↔ department) for HOD multi-department support
+- `employees` — Core employee data (includes `timezone` column for per-employee timezone)
+- `department_heads` — Many-to-many (employee ↔ department) for HOD multi-department support. Cascading visibility: HOD of parent dept sees all descendant sub-depts.
 - `otp_codes` — OTP records for email authentication (code, email, expires_at, attempts)
 - `audit_log` — All state changes
+
+**System Configuration:**
+
+- `system_settings` — Key-value store for org-level config (org_timezone, org_name, OTP expiry, JWT TTLs, import limits). Admin-editable via settings UI.
 
 **Cycle Management:**
 
@@ -393,8 +401,9 @@ Each task is designed to be:
 
 | Task | What                                                                                               | Validation                                                     |
 | ---- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| 1.1  | Master data schema: roles, groups, departments, locations, designations + seed data                | Migration runs, tables seeded with predefined data             |
-| 1.2  | Master data read-only APIs: GET /api/v1/roles, /groups, /departments, /locations, /designations    | curl returns seeded data                                       |
+| 1.1  | Master data schema: roles, groups, departments (hierarchical), locations, designations, reviewer_types + seed data | Migration runs, tables seeded with predefined data             |
+| 1.1b | System settings schema + seed (org_timezone, OTP/JWT config, import limits)                        | system_settings table seeded with defaults                     |
+| 1.2  | Master data APIs: GET /groups (read-only). CRUD for /departments (tree), /locations, /designations, /reviewer-types. GET/PUT /system-settings. | curl returns seeded data, CRUD works for admin-editable masters |
 | 1.3  | Employee table schema + migration                                                                  | Migration runs, table created                                  |
 | 1.4  | Employee CREATE API: POST /api/v1/employees                                                        | Can create employee with all required fields, validations work |
 | 1.5  | Employee READ APIs: GET /api/v1/employees (list + filters + pagination), GET /api/v1/employees/:id | List with filters returns correct data, pagination works       |
@@ -410,13 +419,13 @@ Each task is designed to be:
 | Task | What                                                                                             | Validation                            |
 | ---- | ------------------------------------------------------------------------------------------------ | ------------------------------------- |
 | 2.1  | Employee list page: table with columns, pagination, search                                       | See employee table with data from API |
-| 2.2  | Employee list: filters (department, location, designation, group, role, status)                  | Filters work correctly                |
+| 2.2  | Employee list: filters (department tree dropdown, location, designation, group, role, status)    | Filters work correctly, dept tree with auto-select children |
 | 2.3  | Employee create form: all fields, dropdowns from master data, validation                         | Can create employee via UI            |
 | 2.4  | Employee edit form: pre-filled data, same validation                                             | Can edit employee via UI              |
 | 2.5  | Employee status actions: deactivate/reactivate/archive with confirmation dialogs                 | Status changes via UI work            |
 | 2.6  | Bulk import wizard: upload, validation preview, confirm, results                                 | Full import flow via UI               |
 | 2.7  | Bulk export button: filtered CSV download                                                        | Download works                        |
-| 2.8  | Master data view screens: roles, groups, departments, locations, designations (read-only tables) | All master data screens accessible    |
+| 2.8  | Master data screens: groups (read-only table). Departments (hierarchical tree CRUD — add sub-dept, edit, reorder, deactivate). Locations, designations, reviewer types (CRUD tables). System settings (key-value editor). | All master data screens accessible, dept tree editable |
 | 2.9  | Organization hierarchy tree view                                                                 | Visual tree of reporting structure    |
 
 ### Phase 3: Authentication & RBAC

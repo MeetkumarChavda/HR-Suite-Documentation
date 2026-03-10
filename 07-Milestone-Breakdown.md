@@ -106,12 +106,16 @@
 
 | ID | Task | Type | Deliverable | Depends On |
 | --- | --- | --- | --- | --- |
-| M3-01 | `departments` table | DB | Migration: `departments` (id, name, description, is_active, created_at, updated_at, created_by, updated_by, version, deleted_at) | M0-04 |
-| M3-02 | `locations` table | DB | Migration: `locations` (id, name, is_active, created_at, updated_at) | M0-04 |
-| M3-03 | `designations` table | DB | Migration: `designations` (id, name, is_active, created_at, updated_at) | M0-04 |
-| M3-04 | `groups` table + seed | DB | Migration: `groups` (id, name, is_system, is_active). Seed: IC, TM, HOD, CXO. | M0-04 |
-| M3-05 | `employees` table | DB | Migration: `employees` (id, full_name, email UNIQUE, employee_code UNIQUE, department_id, location_id, designation_id, group_id, reporting_manager_id, date_of_joining, status, created_at, updated_at, created_by, updated_by, version, deleted_at). Indexes on email, department_id, group_id, status. | M3-01 to M3-04 |
-| M3-06 | Department CRUD endpoints | API | `GET/POST/PUT/DELETE /api/v1/departments` — list, create, update, deactivate. Cannot deactivate with active employees. Permission: `employees.create`. | M3-01 |
+| M3-01 | `departments` table (hierarchical) | DB | Migration: `departments` (id, parent_id, name, code, level, path, path_codes, is_active, sort_order, created_at, updated_at, created_by, updated_by). Indexes: parent_id, path text_pattern_ops, (parent_id, sort_order). UNIQUE on code, path. CHECK: parent_id IS NULL ↔ level = 0. | M0-04 |
+| M3-01b | `reviewer_types` table + seed | DB | Migration: `reviewer_types` (id, name, code, description, category, is_system, is_active, sort_order, ...). Seed: self, reporting_manager, peers, subordinates, cross_functional. UNIQUE on code, name. | M0-04 |
+| M3-01c | `system_settings` table + seed | DB | Migration: `system_settings` (key TEXT PK, value JSONB, description, is_editable, updated_at, updated_by). Seed: org_timezone, org_name, otp_expiry, JWT TTLs, max_import_rows. | M0-04 |
+| M3-02 | `locations` table | DB | Migration: `locations` (id, name, code, is_active, created_at, updated_at, created_by, updated_by). UNIQUE on name, code. | M0-04 |
+| M3-03 | `designations` table | DB | Migration: `designations` (id, name, code, is_active, created_at, updated_at, created_by, updated_by). UNIQUE on name, code. | M0-04 |
+| M3-04 | `groups` table + seed | DB | Migration: `groups` (id, name, code, is_system, is_active, sort_order). Seed: IC, TM, HOD, CXO. | M0-04 |
+| M3-05 | `employees` table | DB | Migration: `employees` (id, full_name, email UNIQUE, employee_code UNIQUE, department_id, location_id, designation_id, group_id, reporting_manager_id, timezone DEFAULT 'Asia/Kolkata', date_of_joining, status, created_at, updated_at, created_by, updated_by, version, deleted_at). Indexes on email, department_id, group_id, status, reporting_manager_id, full_name text_pattern_ops, (created_at, id). | M3-01 to M3-04 |
+| M3-06 | Department CRUD endpoints (tree) | API | `GET /api/v1/departments` (returns tree, supports `?flat=true`), `POST` (create with parent_id), `PUT /:id` (update, move to new parent — cascades path update), `PUT /:id/deactivate` (cascade to descendants, fails if active employees). Permission: `masters.departments`. | M3-01 |
+| M3-06b | Reviewer types CRUD endpoints | API | `GET /api/v1/reviewer-types` (list all), `POST` (create custom type), `PUT /:id` (update), `PUT /:id/deactivate`. System types (self, reporting_manager) immutable. Permission: `masters.reviewer_types`. | M3-01b |
+| M3-06c | System settings endpoints | API | `GET /api/v1/system-settings` (all settings), `PUT /api/v1/system-settings` (batch update). Permission: `settings.system_settings`. | M3-01c |
 | M3-07 | Location CRUD endpoints | API | `GET/POST/PUT/DELETE /api/v1/locations` | M3-02 |
 | M3-08 | Designation CRUD endpoints | API | `GET/POST/PUT/DELETE /api/v1/designations` | M3-03 |
 | M3-09 | Group CRUD endpoints | API | `GET/POST/PUT/DELETE /api/v1/groups` — system groups immutable | M3-04 |
@@ -119,7 +123,7 @@
 | M3-11 | Employee read/list endpoint | API | `GET /api/v1/employees` — cursor pagination, search (name/email/code), filters (department, location, designation, group, status), sort. `GET /api/v1/employees/:id`. Permission: `employees.read`. | M3-05 |
 | M3-12 | Employee update endpoint | API | `PUT /api/v1/employees/:id` — optimistic locking (version check). Permission: `employees.update`. | M3-05 |
 | M3-13 | Employee deactivate/archive | API | `POST /api/v1/employees/:id/deactivate`, `POST /api/v1/employees/:id/archive` — safeguards: sole reviewer in active cycle, only HOD of dept. Permission: `employees.deactivate`/`employees.archive`. | M3-05 |
-| M3-14 | Master Data screen (S08) | UI | Tabbed view: Groups, Departments, Locations, Designations. Each tab: table with CRUD, add button, inline edit, deactivate toggle. | — |
+| M3-14 | Master Data screen (S08) | UI | Tabbed view: Groups (read-only), Departments (hierarchical tree CRUD — add sub-dept, edit, reorder, deactivate with cascade), Locations (CRUD table), Designations (CRUD table), Reviewer Types (CRUD table, system types immutable). System Settings tab (key-value editor). | — |
 | M3-15 | Employee List screen (S04) | UI | Table: name, email, code, department, designation, group, status. Search bar, filter dropdowns, sort, cursor pagination. "Add Employee" button → S05. Row click → S06. | — |
 | M3-16 | Create Employee screen (S05) | UI | Form: all fields with dropdowns for references, searchable reporting manager, date picker. Validation: email format + uniqueness, required fields. | M3-15 |
 | M3-17 | Employee Detail screen (S06) | UI | View/edit profile (inline edit). Tabs: Profile, Roles (assign/remove), Activity. Status actions: Deactivate, Archive (confirmation + safeguard warnings). | M3-15 |

@@ -87,7 +87,7 @@ Employee is logged in
 | Generation | Cryptographically random (`crypto/rand`) | NOT `math/rand` — must be unpredictable |
 | Uniqueness | Not required to be globally unique | Same OTP could be issued to different users at different times |
 | Storage | Hashed (bcrypt or SHA-256 with salt) in `otp_codes` table | Never stored in plaintext. Prevents DB leak from exposing valid OTPs. |
-| Expiry | 5 minutes from generation | Configurable via `OTP_EXPIRY_MINUTES` env var |
+| Expiry | 5 minutes from generation | Configurable via `system_settings` table (key: `otp_expiry_minutes`) — admin-editable at runtime |
 | Single use | OTP is invalidated after successful verification | Cannot be reused even if within expiry window |
 | Supersession | New OTP request invalidates all previous unexpired OTPs for that email | Only the latest OTP is valid |
 
@@ -624,6 +624,10 @@ Permissions follow the `module.action` pattern. Each permission represents a spe
 | | `masters.rating_scales` | CRUD rating scale master data |
 | | `masters.question_templates` | CRUD question template master data |
 | | `masters.mapping_templates` | CRUD reviewer mapping template master data |
+| | `masters.departments` | CRUD department hierarchy (create sub-departments, edit, reorder, deactivate) |
+| | `masters.locations` | CRUD location master data |
+| | `masters.designations` | CRUD designation master data |
+| | `masters.reviewer_types` | CRUD reviewer type master data (add custom types beyond system defaults) |
 | **feedback** | `feedback.submit` | Submit own feedback forms (self + colleague) |
 | | `feedback.view_own` | View own feedback results |
 | | `feedback.fill_on_behalf` | Fill feedback on behalf of another reviewer |
@@ -641,6 +645,7 @@ Permissions follow the `module.action` pattern. Each permission represents a spe
 | **settings** | `settings.roles` | Manage roles (CRUD) |
 | | `settings.permissions` | Assign/revoke permissions to roles |
 | | `settings.department_heads` | Manage HOD-department assignments |
+| | `settings.system_settings` | Manage org-level configuration (timezone, OTP expiry, JWT TTLs, etc.) |
 
 #### 4.1.2 Permission Data Model
 
@@ -1342,18 +1347,16 @@ Both login methods can coexist:
 
 ## 10. Configuration Reference
 
-### 10.1 Environment Variables
+### 10.1 Configuration Sources
+
+Configuration comes from two sources:
+
+**Environment variables** (secrets and infrastructure — NOT stored in DB):
 
 | Variable | Type | Default | Description |
 | --- | --- | --- | --- |
-| `OTP_EXPIRY_MINUTES` | int | 5 | OTP expiry duration |
-| `OTP_MAX_ATTEMPTS` | int | 3 | Max verification attempts per OTP |
-| `OTP_MAX_REQUESTS_PER_HOUR` | int | 5 | Max OTP requests per email per hour |
-| `OTP_LOCKOUT_MINUTES` | int | 15 | Account lockout duration after too many failures |
-| `OTP_FAILED_LIMIT_PER_HOUR` | int | 10 | Max failed verifications per email per hour before lockout |
-| `JWT_ACCESS_TOKEN_MINUTES` | int | 15 | Access token lifetime |
-| `JWT_REFRESH_TOKEN_DAYS` | int | 7 | Refresh token lifetime |
 | `JWT_SIGNING_KEY` | string | — | HMAC-SHA256 signing key (≥256 bits, required) |
+| `DATABASE_URL` | string | — | PostgreSQL connection string |
 | `SMTP_HOST` | string | — | SMTP server hostname |
 | `SMTP_PORT` | int | 587 | SMTP server port |
 | `SMTP_USERNAME` | string | — | SMTP auth username |
@@ -1362,14 +1365,30 @@ Both login methods can coexist:
 | `SMTP_FROM_NAME` | string | "360 Feedback" | Sender display name |
 | `SMTP_USE_TLS` | bool | true | Use STARTTLS |
 
+**`system_settings` table** (admin-editable at runtime via UI, no restart needed):
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `org_timezone` | string | "Asia/Kolkata" | IANA timezone for deadlines, reminders, display |
+| `org_name` | string | "Motadata" | Organization name (emails, reports) |
+| `otp_expiry_minutes` | int | 5 | OTP expiry duration |
+| `otp_max_attempts` | int | 3 | Max verification attempts per OTP |
+| `otp_rate_limit_per_hour` | int | 5 | Max OTP requests per email per hour |
+| `session_access_ttl_minutes` | int | 15 | JWT access token lifetime |
+| `session_refresh_ttl_days` | int | 7 | JWT refresh token lifetime |
+| `ad_hoc_reminder_cooldown_hours` | int | 24 | Min hours between ad-hoc reminders per person |
+| `max_import_rows` | int | 500 | Max rows per CSV import |
+
+> **Why split?** Secrets (JWT key, SMTP password) stay in env vars — never in DB. Tunable behavior (OTP expiry, JWT TTL, timezone) lives in `system_settings` so admin can adjust without developer involvement or server restart.
+
 ### 10.2 Database Seeds
 
 On first deployment, the following data must be seeded:
 
-**Permissions:** All 30 permissions from Section 4.1.1
+**Permissions:** All permissions from Section 4.1.1 (30 original + 5 new: masters.departments, masters.locations, masters.designations, masters.reviewer_types, settings.system_settings = **35 total**)
 
 **System Roles:**
-- HR_ADMIN with all 30 permissions
+- HR_ADMIN with all 35 permissions
 - EMPLOYEE with 3 permissions (feedback.submit, feedback.view_own, dashboard.view_own)
 
 **First Admin Employee:**

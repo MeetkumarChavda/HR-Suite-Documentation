@@ -282,34 +282,36 @@ Same visual specifications as IC Dashboard (Section 4.4). TM views their own res
 
 ## 6. HOD Dashboard
 
-**Context:** HOD sees own data + full department data + per-team breakdowns. Three perspectives: reviewee, TM manager, department leader.
+**Context:** HOD sees own data + full department data (including all sub-departments) + per-team breakdowns. Three perspectives: reviewee, TM manager, department leader.
 
-> **Multi-Department Support:** An HOD may manage multiple departments (see doc 02 §3.9). When an HOD manages more than one department, the dashboard includes a **Department Selector** at the top of the page. The HOD can switch between departments or select "All My Departments" for a combined view. All department-scoped views below apply per selected department or across all managed departments.
+> **Multi-Department & Sub-Department Support:** An HOD may manage multiple departments at any level in the hierarchy (see doc 02 §3.9). The dashboard includes a **Department Tree Selector** at the top. **Cascading visibility:** assigning an HOD to a department automatically grants visibility into ALL descendant sub-departments. For example, HOD of "Engineering" sees Engineering + Backend + Frontend + all teams underneath.
 
-### 6.0 Department Selector (Multi-Department HOD)
+### 6.0 Department Tree Selector (Multi-Department HOD)
 
 | Element | Detail |
 | --- | --- |
-| **Visibility** | Shown only when HOD manages 2+ departments. Hidden (irrelevant) for single-department HOD. |
+| **Visibility** | Always shown for HOD. Shows as tree (expandable nodes) when department has sub-departments. |
 | **Location** | Top of page, below cycle selector, above all content sections. |
-| **Options** | "All My Departments" (default) + one entry per managed department (e.g., "Pre-Sales", "Sales"). |
-| **Default** | "All My Departments" selected on load — shows combined data across all managed departments. |
-| **Behavior** | Selecting a specific department filters all department-scoped sections to that department only. "All My Departments" aggregates across all managed departments. |
+| **Options** | "All My Departments" (default) + tree of managed departments with their sub-departments (e.g., "Engineering" → "Backend", "Frontend"). |
+| **Default** | "All My Departments" selected on load — shows combined data across all managed departments and all their descendants. |
+| **Behavior** | Selecting a parent department shows aggregated data for that department + all sub-departments. Selecting a leaf sub-department shows only that sub-department's data. Tree nodes are expandable/collapsible. |
+| **Drill-down** | Clicking a department row in any data table navigates into that department, updating the selector. Breadcrumb trail shows: All → Engineering → Backend → API Team. |
 | **Persistence** | Selection persists within the browser session. Resets to "All My Departments" on new login. |
+| **Score rollup** | Parent department scores = weighted average of all employees in that department AND all descendant sub-departments. |
 
 ### 6.1 During Active Cycle (FORM_ACTIVE)
 
 | Section | Functional Requirement |
 | --- | --- |
 | **Own Pending Actions** | Same as IC |
-| **Department Progress** (if visibility allows) | Per-team breakdown: each TM's team name, team completion rate. Department-wide completion percentage. **Status data only.** When "All My Departments" selected, shows per-department progress cards with drill-down into each. |
+| **Department Progress** (if visibility allows) | Hierarchical breakdown: top-level shows each sub-department's completion rate, expandable to see per-team within each sub-department. Department-wide completion percentage rolls up from all descendants. **Status data only.** When "All My Departments" selected, shows per-department progress cards with drill-down into sub-departments. |
 
 ### 6.2 During FORM_CLOSED
 
 | Section | Functional Requirement |
 | --- | --- |
 | **Own Status** | Same as IC |
-| **Department Completion Summary** | Department-wide and per-team completion counts. If visibility allows: department-level labels may be visible. When "All My Departments" selected, shows per-department summary cards. |
+| **Department Completion Summary** | Hierarchical completion: department-wide → sub-department → team completion counts. If visibility allows: department-level labels may be visible. When "All My Departments" selected, shows per-department summary cards with sub-department breakdown on expand. |
 
 ### 6.3 After Publish — My Results Tab
 
@@ -325,15 +327,16 @@ Same structure as TM's team view (Section 5.4), but the "team members" are the T
 
 | Section | Functional Requirement | Score Format |
 | --- | --- | --- |
-| **Department Overview** | All department employees listed. Each row: name, designation, team (TM name), final label (color-coded badge). Sortable by name, team, label. | Labels only |
-| **Manager-wise View** | Grouped by TM. Each group shows: TM name, team-level label (derived from team average), team members with individual labels. **Value:** Surfaces management effectiveness differences. If Team A consistently outperforms Team B under different TMs, it reveals leadership quality gaps. | Labels only |
-| **Department Competency Analysis** | Aggregate competency view across entire department. Each competency shows department-level label. Identifies top 3 strengths and bottom 3 areas for improvement. **Value:** Drives department-level training investment. A department-wide "Moderate" in Leadership signals a structural capability gap requiring targeted development programs. | Labels only |
-| **Label Distribution (Department)** | Count of employees at each label level across the department. | Counts per label |
-| **Self vs 360 Gap Analysis** | Department-wide pattern: how many employees have self-assessment labels that align vs diverge from their 360 labels. Shows if employees generally over-rate or under-rate themselves. | Labels + counts |
+| **Department Overview** | All employees in this department AND all sub-departments listed. Each row: name, designation, sub-department (full path breadcrumb), team (TM name), final label (color-coded badge). Sortable by name, sub-department, team, label. Filterable by sub-department via tree dropdown. | Labels only |
+| **Sub-Department Breakdown** | Expandable tree view: each sub-department shows its aggregate label, employee count, and completion rate. Click to drill into that sub-department. Scores roll up: parent = weighted avg of all descendants. **Value:** Instantly see which sub-department is underperforming without manually checking each one. | Labels only |
+| **Manager-wise View** | Grouped by TM. Each group shows: TM name, team-level label (derived from team average), team members with individual labels. Can scope to specific sub-department. **Value:** Surfaces management effectiveness differences. If Team A consistently outperforms Team B under different TMs, it reveals leadership quality gaps. | Labels only |
+| **Department Competency Analysis** | Aggregate competency view across entire department (including all sub-departments). Each competency shows department-level label. Identifies top 3 strengths and bottom 3 areas for improvement. Can scope to a specific sub-department for focused analysis. **Value:** Drives department-level training investment. A department-wide "Moderate" in Leadership signals a structural capability gap requiring targeted development programs. | Labels only |
+| **Label Distribution (Department)** | Count of employees at each label level across the department and all sub-departments. Optional: toggle to see breakdown per sub-department as grouped bars. | Counts per label |
+| **Self vs 360 Gap Analysis** | Department-wide pattern (including sub-departments): how many employees have self-assessment labels that align vs diverge from their 360 labels. Shows if employees generally over-rate or under-rate themselves. | Labels + counts |
 | **Individual Drill-down** | Click any department employee → full breakdown: competency labels, reviewer-category labels, self-vs-360 gap, anonymized comments | Labels only |
-| **Comparative View** | Compare any 2 teams within the department side-by-side: team labels, competency labels, label distributions. **Value:** Enables equitable resource allocation and identifies management effectiveness patterns. Teams with more "Not Enough Impact" employees may need additional support, restructuring, or leadership coaching. | Labels only |
-| **Historical Trends (Department)** | Department aggregate label across past cycles. Per-team trend. **First cycle:** current data only with "First cycle" message. | Labels only |
-| **Download Department Report** | Generate department summary PDF | — |
+| **Comparative View** | Compare any 2 sub-departments or teams within the department tree side-by-side: team labels, competency labels, label distributions. **Value:** Enables equitable resource allocation and identifies management effectiveness patterns. Sub-departments with more "Not Enough Impact" employees may need additional support, restructuring, or leadership coaching. | Labels only |
+| **Historical Trends (Department)** | Department aggregate label across past cycles (includes all sub-departments). Per-sub-department trend lines. **First cycle:** current data only with "First cycle" message. | Labels only |
+| **Download Department Report** | Generate department summary PDF (includes sub-department breakdown section) | — |
 
 #### 6.5.1 Cross-Department Summary (Multi-Department HOD, "All My Departments" View)
 
@@ -341,11 +344,11 @@ When HOD manages multiple departments and has "All My Departments" selected:
 
 | Section | Functional Requirement | Score Format |
 | --- | --- | --- |
-| **Department Cards** | One summary card per managed department: department name, employee count, department-level label (color-coded), completion rate. Click card to filter to that department. | Labels only |
-| **Cross-Department Competency Comparison** | Side-by-side competency labels across all managed departments. Identifies competencies where departments diverge. | Labels only |
-| **Cross-Department Label Distribution** | Stacked bar chart or side-by-side donuts showing label distribution per managed department. | Counts per label |
-| **Combined Employee List** | All employees across all managed departments in one view. "Department" column added. Sortable/filterable by department. | Labels only |
-| **Cross-Department Historical Trends** | Per-department trend lines across cycles. | Labels only |
+| **Department Cards** | One summary card per managed top-level department: department name, sub-department count, total employee count (including descendants), department-level label (color-coded), completion rate. Click card to drill into that department's sub-department tree. | Labels only |
+| **Cross-Department Competency Comparison** | Side-by-side competency labels across all managed departments. Identifies competencies where departments diverge. Can expand any department to see sub-department level breakdown. | Labels only |
+| **Cross-Department Label Distribution** | Stacked bar chart or side-by-side donuts showing label distribution per managed department (including sub-department employees in parent totals). | Counts per label |
+| **Combined Employee List** | All employees across all managed departments and sub-departments in one view. "Department" column shows full path (e.g., "Engineering/Backend/API Team"). Sortable/filterable by department path, sub-department. | Labels only |
+| **Cross-Department Historical Trends** | Per-department trend lines across cycles (parent department includes all descendant data). | Labels only |
 
 ### 6.6 Visual Specifications (HOD Dashboard — After Publish)
 
@@ -431,20 +434,20 @@ Admin monitoring experience is defined in doc 04, Section 5. Summary:
 | Section | Functional Requirement | Score Format |
 | --- | --- | --- |
 | **Org 360 Summary** | Total employees reviewed, org average score, org average label, score distribution, participation rate (submitted / assigned). | Numeric + Label (togglable) |
-| **Department Comparison** | All departments listed. Each row: department name, HOD name, employee count, average score, average label, label distribution. Sortable by any column. | Numeric + Label |
-| **Cross-Department Competency Comparison** | For each competency: which departments are strong (higher labels/scores) and which are weak. Identifies org-wide competency gaps. | Numeric + Label |
+| **Department Comparison** | Hierarchical department tree (expandable). Top level shows root departments. Each row: department name (indented by level), HOD name, sub-department count, employee count (including descendants), average score, average label, label distribution. Expand any department to see sub-departments inline. Sortable by any column within each level. | Numeric + Label |
+| **Cross-Department Competency Comparison** | For each competency: which departments/sub-departments are strong (higher labels/scores) and which are weak. Heatmap supports drill-down: click a department cell to expand sub-departments. Identifies org-wide and department-level competency gaps. | Numeric + Label |
 | **Org Score Distribution** | Distribution of all employees across the label categories. Admin can toggle to numeric histogram/bell curve view. | Both views available |
 | **Top Performers** | Top N employees by score. Configurable N (default: 10). Shows: name, department, designation, score, label. **Admin-only — highly sensitive.** | Numeric + Label |
 | **Employees Needing Attention** | Bottom N employees by score OR employees with largest self-vs-360 gaps. Configurable N. **Admin-only.** | Numeric + Label |
-| **Self vs 360 Gap (Org-wide)** | Organization-wide self-perception analysis. Per-department gap comparison: which departments have employees who over-rate vs under-rate themselves. | Numeric + Label |
+| **Self vs 360 Gap (Org-wide)** | Organization-wide self-perception analysis. Per-department gap comparison (expandable to sub-departments): which departments/sub-departments have employees who over-rate vs under-rate themselves. | Numeric + Label |
 | **Reviewer Type Breakdown (Org-wide)** | Aggregate scores broken down by reviewer type label (Peer, Reporting Manager, Subordinate, Cross-functional, CXO, Custom). Shows: average score per reviewer type across the entire organization. **Value:** Reveals systematic patterns — e.g., "Peers consistently rate higher than Reporting Managers" or "Cross-functional reviewers are stricter." | Numeric + Label |
-| **Reviewer Type × Department Heatmap** | Heatmap with departments on Y-axis and reviewer types on X-axis. Each cell shows average score from that reviewer type in that department. Identifies departments where specific reviewer types diverge from norms. | Numeric + Label |
-| **Reviewer Participation Stats** | Org-wide: total forms assigned, submitted, missed. Department-wise participation rates. | Counts + percentages |
-| **Historical Trends (Org)** | Org average score/label across past cycles. Per-department trend lines. **First cycle:** current data with "First cycle" message. | Numeric + Label |
+| **Reviewer Type × Department Heatmap** | Heatmap with departments on Y-axis (expandable tree — click to show sub-departments) and reviewer types on X-axis. Each cell shows average score from that reviewer type in that department. Parent department cells aggregate all descendants. Identifies departments/sub-departments where specific reviewer types diverge from norms. | Numeric + Label |
+| **Reviewer Participation Stats** | Org-wide: total forms assigned, submitted, missed. Department-wise participation rates (expandable to sub-department level). | Counts + percentages |
+| **Historical Trends (Org)** | Org average score/label across past cycles. Per-department trend lines (can toggle to see sub-department trends within a department). **First cycle:** current data with "First cycle" message. | Numeric + Label |
 
 ### 7.4 Department Drill-down
 
-Click any department in Org Overview → Full department view, identical to HOD's Department Tab (Section 6.5) **but with full data access:**
+Click any department in Org Overview → Full department view with sub-department tree, identical to HOD's Department Tab (Section 6.5) **but with full data access.** Breadcrumb navigation shows: Org → Engineering → Backend → API Team. Can drill down to any sub-department level:
 
 | Additional Admin Capability | Detail |
 | --- | --- |
@@ -478,9 +481,9 @@ Click any employee from any view → Full individual detail with NO anonymity re
 | Section | Chart Type | X-Axis / Dimension | Y-Axis / Value | Data Represented | Notes |
 | --- | --- | --- | --- | --- | --- |
 | **Org 360 Summary** | KPI card row (4 cards) | N/A | N/A | Card 1: Org average score + label (e.g., "3.15 — Significant Impact"). Card 2: Total employees reviewed (count). Card 3: Participation rate (percentage). Card 4: Label distribution mini donut. | Top-of-page summary. Cards are not charts — they are metric displays. Mini donut is a small inline chart within Card 4. |
-| **Department Comparison** | Horizontal bar chart | Department names (Y-axis, sorted by score) | Average score (X-axis, numeric scale 1.0–4.0) | Each department as a horizontal bar reaching their average score. Bar colored by corresponding label. Score value displayed at bar end. | Sortable by score, name, or employee count. Clicking a department drills into department view. |
-| **Department Comparison (alt)** | Grouped bar chart | Department names (X-axis) | Average score (Y-axis, 1.0–4.0) | Vertical bars per department. Bar colored by label. Score value on top. | Use when ≤ 8 departments for readability. For > 8, prefer horizontal bar chart. |
-| **Cross-Department Competency Comparison** | Heatmap | Competency names (X-axis) | Department names (Y-axis) | Each cell colored by the competency's label color for that department. Cell text shows score (e.g., "3.45"). Color intensity = score strength. | Quickly identifies which departments are strong/weak in which competencies. Green-to-red gradient within label color ranges. |
+| **Department Comparison** | Horizontal bar chart (expandable tree) | Department names (Y-axis, sorted by score, indented by level) | Average score (X-axis, numeric scale 1.0–4.0) | Top-level departments as horizontal bars. Click expand icon to show sub-departments as nested bars below. Bar colored by corresponding label. Score value displayed at bar end. Parent scores include all descendants. | Sortable by score, name, or employee count. Clicking a department name drills into department view. Expand icon shows sub-department bars inline. |
+| **Department Comparison (alt)** | Grouped bar chart | Department names (X-axis) | Average score (Y-axis, 1.0–4.0) | Vertical bars per department. Bar colored by label. Score value on top. | Use when ≤ 8 departments for readability. For > 8, prefer horizontal bar chart. Shows top-level by default; filter to expand a specific department's sub-departments. |
+| **Cross-Department Competency Comparison** | Heatmap (expandable rows) | Competency names (X-axis) | Department names (Y-axis, expandable tree) | Each cell colored by the competency's label color for that department. Cell text shows score (e.g., "3.45"). Color intensity = score strength. Click expand on any department row to show sub-department rows. | Quickly identifies which departments/sub-departments are strong/weak in which competencies. Green-to-red gradient within label color ranges. |
 | **Cross-Department Competency (alt)** | Grouped bar chart | Competency names (X-axis) | Score (Y-axis, 1.0–4.0) | Multiple bars per competency (one per department). Color-coded by department. | Useful for comparing 2–4 departments on specific competencies. For all departments, heatmap is clearer. |
 | **Org Score Distribution** | Histogram | Score ranges in bins (X-axis, e.g., 1.0–1.5, 1.5–2.0, ..., 3.5–4.0) | Employee count (Y-axis) | Distribution of all employees across score bins. Each bin colored by the label it maps to. Overlay: bell curve / normal distribution line. | Shows shape of org distribution — skewed, bimodal, etc. Label color applied per bin. Admin can toggle to label-based view (see below). |
 | **Org Score Distribution (label view)** | Horizontal stacked bar chart (single bar) | Label categories | Employee count per label | One stacked bar showing how many employees fall in each label category. Segments colored by label. | Toggle view — simpler than histogram. Shows proportion at each label. |
@@ -566,8 +569,9 @@ Quick-access comparison views for the most common analysis patterns:
 | **Individual vs Individual** | Employee A | Employee B | Overall score, per-competency scores, reviewer-category scores, label distributions |
 | **Team vs Team** | Team A (under TM A) | Team B (under TM B) | Team averages, competency profiles, label distributions, participation rates |
 | **Team vs Department** | Selected team | Their department average | Team average vs department average, competency comparison |
-| **Department vs Department** | Department A | Department B | Averages, competency profiles, label distributions, participation rates |
-| **Department vs Organization** | Selected department | Org-wide average | Department average vs org average, competency comparison |
+| **Department vs Department** | Department A | Department B | Averages, competency profiles, label distributions, participation rates. Supports any level: top-level dept, sub-department, or team. |
+| **Sub-Department vs Sub-Department** | Sub-dept A (within same parent) | Sub-dept B (within same parent) | Compare sibling sub-departments: Backend vs Frontend within Engineering. Averages, competency profiles, label distributions. |
+| **Department vs Organization** | Selected department (any level) | Org-wide average | Department average (including all descendants) vs org average, competency comparison |
 
 **How Predefined Views Work:**
 
@@ -598,7 +602,7 @@ System displays: Side-by-side comparison view
 | --- | --- | --- |
 | Individual | Search by name / employee ID | One specific employee's scores |
 | Team | Select TM from dropdown | All direct reports of a TM (aggregated) |
-| Department | Select from department list | All employees in a department (aggregated) |
+| Department | Select from department tree (any level — top-level, sub-department, or team) | All employees in that department AND all its descendants (aggregated) |
 | Organization | Auto (no selection needed) | All employees in the cycle (aggregated) |
 | Custom Group | Select from cycle groups (IC/TM/HOD/custom) | All employees in a specific cycle group (aggregated) |
 
@@ -615,7 +619,7 @@ Step 1: Select Entity A
 Step 2: Select Entity B
     ┌──────────────────────────────────────┐
     │ Entity Type: [Department ▼]          │
-    │ Select: [HR ▼]                       │
+    │ Select: [Engineering / Backend ▼]    │  ← tree selector, any level
     └──────────────────────────────────────┘
 
 Step 3: Select Comparison Dimensions (multi-select)

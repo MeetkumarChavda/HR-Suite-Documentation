@@ -23,7 +23,7 @@ HR-Suite-Backend/
 │   │   ├── employee.go                    # Employee entity, value objects
 │   │   ├── cycle.go                       # Cycle entity, state machine
 │   │   ├── feedback.go                    # Form, response, score entities
-│   │   ├── master.go                      # Role, Group, Department, Location, Designation
+│   │   ├── master.go                      # Role, Group, Department (hierarchical), Location, Designation, ReviewerType
 │   │   └── errors.go                      # Domain error sentinels (ErrNotFound, ErrConflict, etc.)
 │   │
 │   ├── user/                              # User Management bounded context
@@ -436,7 +436,7 @@ Rules:
 
 | Data | Cache? | TTL | Why |
 |------|--------|-----|-----|
-| Master data (roles, groups, departments, locations, designations) | Yes — in-memory | 15 min | Queried on every page render, changes < once/month |
+| Master data (roles, groups, departments tree, locations, designations, reviewer_types, system_settings) | Yes — in-memory | 15 min | Queried on every page render. Departments cached as full tree. Cache invalidated on admin CRUD. |
 | Employee list/details | No | — | Changes frequently, must be fresh |
 | Active cycle config | Yes — in-memory | 5 min | Queried on every form render during active cycle, changes rarely |
 | Rating scale options | Yes — in-memory | 15 min | Queried on every form render, changes never during active cycle |

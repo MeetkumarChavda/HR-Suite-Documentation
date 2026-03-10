@@ -316,7 +316,7 @@ Multi-stakeholder anonymous feedback where assigned reviewers rate an employee o
 | reviewer_id          | UUID                                 | Auto     |
 | assignment_id        | Reference                            | Yes      |
 | reviewer_employee_id | Reference                            | Yes      |
-| reviewer_type        | Enum                                 | Yes      |
+| reviewer_type        | Text (FK → reviewer_types.code)      | Yes      |
 | question_set         | Enum (IC/TM/HOD)                     | Yes      |
 | status               | Enum (PENDING/IN_PROGRESS/COMPLETED) | Auto     |
 | access_token         | UUID                                 | Auto     |

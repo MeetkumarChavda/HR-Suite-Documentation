@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     REST API for the HR-Suite 360 Feedback Platform.
-    Single-tenant, modular monolith. 78 endpoints across 11 modules.
+    Single-tenant, modular monolith. 83 endpoints across 11 modules.
 
 servers:
   - url: http://localhost:8080/api/v1
@@ -17,6 +17,10 @@ tags:
     description: Employee CRUD, bulk import, role assignment
   - name: Lookups
     description: Departments, locations, designations, groups, org hierarchy
+  - name: Reviewer Types
+    description: Reviewer type master data (self, manager, peer, etc.)
+  - name: System Settings
+    description: Admin-editable runtime configuration
   - name: RBAC
     description: Role and permission management
   - name: Competencies
@@ -428,13 +432,25 @@ paths:
   /departments:
     get:
       tags: [Lookups]
-      summary: List departments
+      summary: List departments (hierarchical tree or flat)
       operationId: listDepartments
       security:
         - cookieAuth: []
+      parameters:
+        - name: flat
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: If true, returns flat list instead of tree
+        - name: include_inactive
+          in: query
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
-          description: Department list
+          description: Department tree (or flat list if ?flat=true)
           content:
             application/json:
               schema:
@@ -443,7 +459,108 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/LookupItem'
+                      $ref: '#/components/schemas/DepartmentNode'
+    post:
+      tags: [Lookups]
+      summary: Create department
+      operationId: createDepartment
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDepartmentBody'
+      responses:
+        '201':
+          description: Department created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DepartmentNode'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /departments/{deptID}:
+    parameters:
+      - name: deptID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      tags: [Lookups]
+      summary: Update department
+      operationId: updateDepartment
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateDepartmentBody'
+      responses:
+        '200':
+          description: Department updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DepartmentNode'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /departments/{deptID}/deactivate:
+    parameters:
+      - name: deptID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      tags: [Lookups]
+      summary: Deactivate department (soft)
+      operationId: deactivateDepartment
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: Department deactivated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      warnings:
+                        type: array
+                        items:
+                          type: string
+                        description: Warnings about affected employees or sub-departments
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /locations:
     get:
@@ -555,6 +672,152 @@ paths:
       responses:
         '200':
           description: Heads assigned
+
+  # ── Reviewer Types ───────────────────────────
+  /reviewer-types:
+    get:
+      tags: [Reviewer Types]
+      summary: List reviewer types
+      operationId: listReviewerTypes
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: include_inactive
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Reviewer type list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReviewerTypeItem'
+    post:
+      tags: [Reviewer Types]
+      summary: Create reviewer type
+      operationId: createReviewerType
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReviewerTypeBody'
+      responses:
+        '201':
+          description: Reviewer type created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ReviewerTypeItem'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /reviewer-types/{reviewerTypeID}:
+    parameters:
+      - name: reviewerTypeID
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      tags: [Reviewer Types]
+      summary: Update reviewer type
+      operationId: updateReviewerType
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateReviewerTypeBody'
+      responses:
+        '200':
+          description: Reviewer type updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ReviewerTypeItem'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── System Settings ──────────────────────────
+  /system-settings:
+    get:
+      tags: [System Settings]
+      summary: List all system settings
+      operationId: listSystemSettings
+      security:
+        - cookieAuth: []
+      responses:
+        '200':
+          description: System settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SystemSettingItem'
+
+  /system-settings/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      tags: [System Settings]
+      summary: Update a system setting
+      operationId: updateSystemSetting
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value: {}
+      responses:
+        '200':
+          description: Setting updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SystemSettingItem'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   # ── RBAC ───────────────────────────────────
   /permissions:
@@ -2063,6 +2326,9 @@ components:
         date_of_joining:
           type: string
           format: date
+        timezone:
+          type: string
+          description: IANA timezone (e.g., Asia/Kolkata). Defaults to org timezone from system_settings.
         role_ids:
           type: array
           items:
@@ -2175,6 +2441,136 @@ components:
           type: string
         is_active:
           type: boolean
+
+    DepartmentNode:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+        code:
+          type: string
+        level:
+          type: integer
+        path:
+          type: string
+          description: Materialized path (e.g., "Engineering/Backend")
+        path_codes:
+          type: string
+        is_active:
+          type: boolean
+        sort_order:
+          type: integer
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/DepartmentNode'
+          description: Present in tree mode only
+
+    CreateDepartmentBody:
+      type: object
+      required: [name, code]
+      properties:
+        parent_id:
+          type: string
+          format: uuid
+          description: Omit for root-level department
+        name:
+          type: string
+        code:
+          type: string
+          description: Unique short code (e.g., "BE" for Backend)
+        sort_order:
+          type: integer
+          default: 0
+
+    UpdateDepartmentBody:
+      type: object
+      properties:
+        name:
+          type: string
+        code:
+          type: string
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Move department to new parent (cascades path update)
+        is_active:
+          type: boolean
+        sort_order:
+          type: integer
+
+    ReviewerTypeItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        code:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+          enum: [always_included, nominated, custom]
+        is_system:
+          type: boolean
+        is_active:
+          type: boolean
+        sort_order:
+          type: integer
+
+    CreateReviewerTypeBody:
+      type: object
+      required: [name, code, category]
+      properties:
+        name:
+          type: string
+        code:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+          enum: [always_included, nominated, custom]
+        sort_order:
+          type: integer
+          default: 0
+
+    UpdateReviewerTypeBody:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        is_active:
+          type: boolean
+        sort_order:
+          type: integer
+
+    SystemSettingItem:
+      type: object
+      properties:
+        key:
+          type: string
+        value: {}
+        description:
+          type: string
+        is_editable:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
 
     LookupRef:
       type: object

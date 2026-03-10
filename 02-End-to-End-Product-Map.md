@@ -576,8 +576,11 @@ Tabbed view (antd `<Tabs>`) with 5 tabs:
 - **Groups:** Table with name (IC/TM/HOD/CXO), code, employee count — these determine cycle-level question templates and dashboard views
 - **Department Heads:** Table showing HOD → department mappings (many-to-many). Admin can assign/remove HOD-department relationships here.
 
-Groups, Departments, Locations, Designations are **read-only** (managed via DB seeds).
-Department Head assignments are **editable** by HR Admin.
+Groups are **read-only** (system-defined: IC/TM/HOD/CXO).
+Departments are **admin-editable** — supports hierarchical tree CRUD (add sub-department, edit, reorder, deactivate with cascade). Uses materialized `path` for fast descendant queries.
+Locations, Designations are **admin-editable** — CRUD via UI.
+Reviewer Types are **admin-editable** — system types (self, reporting_manager) immutable; admin can add custom types.
+Department Head assignments are **editable** by HR Admin. Cascading visibility: HOD of a parent department sees all descendant sub-departments.
 Each tab has search and links "X employees" → filtered employee list.
 
 **Note:** Roles are managed separately in S35/S36 (RBAC Management), not in Master Data.
@@ -946,11 +949,12 @@ Everything TM sees but scoped to ALL departments the HOD manages:
 
 | Section                  | Content                                                                            |
 | ------------------------ | ---------------------------------------------------------------------------------- |
-| Department Selector      | Dropdown/tabs to switch between managed departments (if HOD of multiple)           |
-| Department Overview      | All employees in selected dept with overall labels                                 |
-| Per-Team Breakdown       | Group by team manager, show team-level averages (labels)                           |
-| Department Competency    | Competency overview across department (labels)                                     |
-| Cross-Department View    | If managing multiple departments: side-by-side comparison of department averages   |
+| Department Tree Selector | Tree dropdown to switch between managed departments and sub-departments. Cascading visibility: selecting a parent shows all descendant sub-departments. Breadcrumb navigation for drill-down. |
+| Department Overview      | All employees in selected dept + all sub-departments with overall labels. Filterable by sub-department. |
+| Sub-Department Breakdown | Expandable tree: each sub-department's aggregate label, employee count. Click to drill into sub-dept. Scores roll up from descendants. |
+| Per-Team Breakdown       | Group by team manager, show team-level averages (labels). Scoped to selected department/sub-department. |
+| Department Competency    | Competency overview across department including all sub-departments (labels). Can scope to specific sub-department. |
+| Cross-Department View    | If managing multiple departments: side-by-side comparison of department averages including sub-department roll-ups. |
 
 **Multi-department note:** HOD-department mapping is many-to-many via `department_heads` table. The dashboard queries all departments where `department_heads.employee_id = current_user.id`.
 

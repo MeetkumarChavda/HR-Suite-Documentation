@@ -756,23 +756,23 @@ Triggered by clicking "Map Employees" button for a group.
 ┌──────────────────────────────────────────────────────────────────────┐
 │ Map employees                                                  [X]  │
 │                                                                      │
-│ [Department ▼] [Location ▼] [Business Unit ▼] [Pay Grade ▼]        │
+│ [Department (tree) ▼] [Location ▼] [Business Unit ▼] [Pay Grade ▼] │
 │ [Joined On Or Before 📅] [Joined In 📅] [Job Title ▼] [Legal Entity ▼] │
 │                                                                      │
 │ 🔍 Search...                                   292 employees selected │
 │                                                                      │
 │ ☑ EMPLOYEE NUMBER  EMPLOYEE NAME          REPORTING     DEPARTMENT  │
 │                                            MANAGER                   │
-│ ☑ CT200903         Mitul Modesara          Amit Shingala Leadership  │
-│                    Chief Operating Officer                            │
-│ ☑ CT250701         Enyinnaya Uduma         Bhasker N.   Sales       │
-│                    Channel Sales Manager                             │
-│ ☑ FMT170103        Kevin Gardhariya        Amit Patel   Development │
-│                    Front-End Lead                                     │
-│ ☑ FMT170801        Utsav Kakadiya          Ashish D.    Development │
-│                    Technical Lead                                     │
-│ ☐ FMT190102        Darshi Parikh           Kshama Patel HR          │
-│                    HR Manager              (Already in: HOD)         │
+│ ☑ CT200903         Mitul Modesara          Amit Shingala Leadership        │
+│                    Chief Operating Officer                                  │
+│ ☑ CT250701         Enyinnaya Uduma         Bhasker N.   Sales/Enterprise  │
+│                    Channel Sales Manager                                   │
+│ ☑ FMT170103        Kevin Gardhariya        Amit Patel   Dev/Frontend      │
+│                    Front-End Lead                                           │
+│ ☑ FMT170801        Utsav Kakadiya          Ashish D.    Dev/Backend       │
+│                    Technical Lead                                           │
+│ ☐ FMT190102        Darshi Parikh           Kshama Patel HR                │
+│                    HR Manager              (Already in: HOD)               │
 │                                                                      │
 │                               [Cancel]  [Save]                       │
 └──────────────────────────────────────────────────────────────────────┘
@@ -782,7 +782,7 @@ Triggered by clicking "Map Employees" button for a group.
 
 | Filter | Type | Description |
 | --- | --- | --- |
-| Department | Multi-select dropdown | Filter by department(s) |
+| Department | Multi-select **tree dropdown** (checkboxes at each node) | Filter by department(s) at any level. Checking a parent department auto-selects ALL sub-departments. Admin can uncheck specific sub-departments. Shows department hierarchy: Engineering → Backend, Frontend. Selecting "Engineering" includes all employees in Engineering + Backend + Frontend + all nested teams. |
 | Location | Multi-select dropdown | Filter by office location |
 | Business Unit | Multi-select dropdown | Filter by BU |
 | Pay Grade | Multi-select dropdown | Filter by pay grade |
@@ -1648,7 +1648,7 @@ This module triggers notification events. The actual delivery is handled by the 
 
 | # | Question | Context | Decision Needed By |
 | --- | --- | --- | --- |
-| 1 | What timezone should be used for stage transitions and deadline calculations? | Motadata is India-based. Should we use IST fixed, or make it configurable? | Sprint Planning |
+| 1 | ~~RESOLVED: Timezone is configurable via `system_settings` table (key: `org_timezone`, default: `Asia/Kolkata`). All stage transitions, deadline calculations, and reminder scheduling use the org timezone. Individual employees have a `timezone` column for display overrides. All DB timestamps stored as TIMESTAMPTZ (UTC internally).~~ | — | — |
 | 2 | How should "Exclude Weekly Offs" interact with partial days? | If a stage starts on Friday and is 2 days with weekends excluded, does it end Monday or Tuesday? | Sprint Planning |
 | 3 | ~~RESOLVED: Status enum values confirmed in doc 04 §3.3.5. PENDING (never started) → MISSED (deadline passed, never started). IN_PROGRESS (draft saved) → NOT_SUBMITTED (deadline passed, had draft). SUBMITTED (completed, unchanged). These are 5 distinct statuses.~~ | — | — |
 | 4 | Should score recalculation after "Fill on Behalf" happen immediately or in background? | Immediate is simpler but may be slow for employees with many reviewers | Sprint Planning |

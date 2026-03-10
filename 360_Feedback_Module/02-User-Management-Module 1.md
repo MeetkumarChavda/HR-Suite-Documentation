@@ -343,33 +343,52 @@ EMP002,Alice Smith,alice.smith@company.com,Engineering,Bangalore,Tech Lead,TM,mi
 
 | Field           | Type    | Required | Description           |
 | --------------- | ------- | -------- | --------------------- |
-| department_id   | String  | Yes      | Unique identifier     |
+| department_id   | UUID    | Yes      | Unique identifier     |
+| parent_id       | UUID    | No       | Parent department ID (NULL = top-level) |
 | department_name | String  | Yes      | Department name       |
-| department_code | String  | No       | Short code (ENG, PRD) |
-| is_active       | Boolean | Yes      | Active status         |
+| department_code | String  | Yes      | Short code (ENG, ENG-BE, ENG-BE-API) |
+| level           | Integer | Yes      | Depth in tree (0 = root, 1 = sub-dept, 2 = team) |
+| path            | String  | Yes      | Materialized path: "Engineering/Backend/API Team" (unique) |
+| path_codes      | String  | Yes      | Code-based path: "ENG/ENG-BE/ENG-BE-API" |
+| sort_order      | Integer | Yes      | Display order among siblings |
+| is_active       | Boolean | Yes      | Active status (cascade: deactivating parent deactivates descendants) |
 
 #### 3.5.2 Department Requirements
 
 | ID    | Requirement                                           | Priority  |
 | ----- | ----------------------------------------------------- | --------- |
-| UM-91 | Departments shall be predefined in the system         | Must Have |
-| UM-92 | Admin shall view list of all available departments    | Must Have |
-| UM-93 | Admin shall view employees in a specific department   | Must Have |
-| UM-94 | Admin shall NOT create/update/delete departments      | Must Have |
-| UM-95 | Departments shall be managed via database/config only | Must Have |
+| UM-91 | System shall support hierarchical departments (unlimited depth via parent-child) | Must Have |
+| UM-92 | Admin shall view department tree with all levels (expandable hierarchy) | Must Have |
+| UM-93 | Admin shall view employees in a specific department (including all sub-department employees) | Must Have |
+| UM-94 | Admin shall create, edit, reorder, and deactivate departments and sub-departments via UI | Must Have |
+| UM-95 | Initial top-level departments seeded via database; all subsequent changes (including sub-departments) via admin UI | Must Have |
+| UM-95a | Admin shall add a sub-department under any existing department (creates child node in tree) | Must Have |
+| UM-95b | Admin shall move a department to a new parent (updates path for department and all descendants) | Should Have |
+| UM-95c | Deactivating a parent department shall cascade-deactivate all descendant sub-departments | Must Have |
+| UM-95d | Cannot deactivate a department that has active employees (in itself or any descendant) | Must Have |
 
-#### 3.5.3 Predefined Departments
+#### 3.5.3 Seed Departments (Top-Level, Admin Adds Sub-Departments via UI)
 
-| ID   | Name        | Code |
-| ---- | ----------- | ---- |
-| D001 | Engineering | ENG  |
-| D002 | Product     | PRD  |
-| D003 | Sales       | SAL  |
-| D004 | Marketing   | MKT  |
-| D005 | Support     | SUP  |
-| D006 | HR & Admin  | HRA  |
-| D007 | Finance     | FIN  |
-| D008 | Operations  | OPS  |
+| Code | Name | Path | Level | Parent |
+| ---- | ----------- | ---- | ----- | ------ |
+| ENG  | Engineering | Engineering | 0 | — |
+| PRD  | Product     | Product | 0 | — |
+| SAL  | Sales       | Sales | 0 | — |
+| MKT  | Marketing   | Marketing | 0 | — |
+| SUP  | Support     | Support | 0 | — |
+| HRA  | HR & Admin  | HR & Admin | 0 | — |
+| FIN  | Finance     | Finance | 0 | — |
+| OPS  | Operations  | Operations | 0 | — |
+
+> **Sub-departments are NOT seeded** — admin creates them via UI after initial setup. Example hierarchy admin might create:
+> ```
+> Engineering (ENG)
+> ├── Backend (ENG-BE)          → path: "Engineering/Backend"
+> │   ├── API Team (ENG-BE-API) → path: "Engineering/Backend/API Team"
+> │   └── Data Team (ENG-BE-DT) → path: "Engineering/Backend/Data Team"
+> ├── Frontend (ENG-FE)         → path: "Engineering/Frontend"
+> └── QA (ENG-QA)               → path: "Engineering/QA"
+> ```
 
 ---
 
@@ -575,7 +594,7 @@ Master Data > Department Heads tab:
 | Element             | Description                                                      |
 | ------------------- | ---------------------------------------------------------------- |
 | Search bar          | Search by name, email, employee ID                               |
-| Filter: Department  | Dropdown with all predefined departments                         |
+| Filter: Department  | **Tree dropdown** with hierarchical departments (expandable nodes). Selecting a parent auto-includes sub-departments. Shows path breadcrumb on selection (e.g., "Engineering / Backend"). |
 | Filter: Location    | Dropdown with all predefined locations                           |
 | Filter: Designation | Dropdown with all predefined designations                        |
 | Filter: Group       | Dropdown with all predefined groups                              |
@@ -593,7 +612,7 @@ Master Data > Department Heads tab:
 | Section           | Fields                                                        |
 | ----------------- | ------------------------------------------------------------- |
 | Basic Information | Employee ID (required), Full Name, Email                      |
-| Organization      | Department (dropdown), Location (dropdown)                    |
+| Organization      | Department (**tree dropdown** — select any level: top-level, sub-dept, or team), Location (dropdown) |
 | Position          | Designation (dropdown), Group (dropdown)                      |
 | Roles             | Role assignment (multi-select checkboxes)                     |
 | Reporting         | Reporting Manager (searchable dropdown, disabled for CXO)     |
@@ -616,11 +635,11 @@ Master Data > Department Heads tab:
 | ----------- | ------------------------------------------------- |
 | Roles       | Role list with name, type, employee count         |
 | Groups      | Group list with name, code, employee count        |
-| Departments | Department list with name, code, employee count   |
+| Departments | **Department tree view** (expandable hierarchy) with name, code, level, employee count (including descendants), HOD name. Actions: Add Sub-department, Edit, Deactivate. Top-level "Add Department" button. Drag-and-drop to reorder within siblings. |
 | Locations   | Location list with name, code, employee count     |
 | Designations| Designation list with name, code, employee count  |
 
-> **Note:** All master data screens are read-only. No Add/Edit/Delete buttons.
+> **Note:** Groups are read-only (system-defined). Roles, Departments, Locations, and Designations are admin-editable. Departments support full tree CRUD (add sub-departments, move, reorder). See BR-19 (updated).
 
 ### 4.5 Organization Hierarchy Screen
 
@@ -668,12 +687,14 @@ Master Data > Department Heads tab:
 
 | Rule ID | Rule                                              |
 | ------- | ------------------------------------------------- |
-| BR-18   | Groups are predefined (no CRUD via application)   |
-| BR-19   | Departments are predefined (no CRUD via app)      |
-| BR-20   | Locations are predefined (no CRUD via app)        |
-| BR-21   | Designations are predefined (no CRUD via app)     |
-| BR-22   | All master data managed via database/config only  |
-| BR-23   | Master data names must be unique within category  |
+| BR-18   | Groups are predefined (no CRUD via application — IC/TM/HOD/CXO are system-defined)   |
+| BR-19   | Departments are admin-managed via UI — supports hierarchical tree: create, edit, add sub-department, reorder, deactivate. Deactivating a parent deactivates all descendants. Cannot deactivate if active employees exist in that department or any descendant. |
+| BR-19a  | Department `path` (e.g., "Engineering/Backend") must be unique. Same name allowed at different levels (e.g., "Design" under Engineering and "Design" under Product). |
+| BR-19b  | Moving a department to a new parent updates `path`, `path_codes`, and `level` for the department AND all descendants in a single transaction. |
+| BR-20   | Locations are admin-managed via UI — create, edit, deactivate |
+| BR-21   | Designations are admin-managed via UI — create, edit, deactivate |
+| BR-22   | Groups only are managed via database/seed. All other master data (departments, locations, designations, reviewer types) are admin-editable via UI. |
+| BR-23   | Master data names must be unique within category (departments: unique by `path`, others: unique by `name`) |
 
 ### 5.4 Bulk Import Rules
 

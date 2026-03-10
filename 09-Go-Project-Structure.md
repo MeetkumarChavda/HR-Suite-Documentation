@@ -15,14 +15,15 @@ backend/
 │
 ├── internal/
 │   ├── domain/                        # Pure business entities — ZERO external imports
-│   │   ├── employee.go                # Employee, Department, Location, Designation, Group
+│   │   ├── employee.go                # Employee, Department (hierarchical tree), Location, Designation, Group
 │   │   ├── auth.go                    # OTP, RefreshToken, AuthEvent
 │   │   ├── rbac.go                    # Permission, Role
 │   │   ├── cycle.go                   # Cycle, CycleState, Timeline, CycleParticipant
-│   │   ├── master.go                  # Competency, RatingScale, QuestionTemplate, MappingTemplate
+│   │   ├── master.go                  # Competency, RatingScale, QuestionTemplate, MappingTemplate, ReviewerType
 │   │   ├── feedback.go                # FormInstance, FormResponse, Score
 │   │   ├── review.go                  # RatingAdjustment
 │   │   ├── notification.go            # NotificationTemplate, NotificationLog
+│   │   ├── settings.go               # SystemSettings (key-value org config)
 │   │   └── errors.go                  # Domain error sentinels
 │   │
 │   ├── auth/                          # Auth bounded context
@@ -32,10 +33,10 @@ backend/
 │   │   └── dto.go                     # OTPRequestDTO, OTPVerifyDTO, TokenResponseDTO
 │   │
 │   ├── user/                          # User Management bounded context
-│   │   ├── handler.go                 # Employee CRUD, bulk import, department CRUD, dept heads
-│   │   ├── service.go                 # Employee business logic, CSV validation, hierarchy checks
-│   │   ├── repository.go             # Interface: EmployeeRepo, DepartmentRepo, LocationRepo, etc.
-│   │   └── dto.go                     # CreateEmployeeDTO, UpdateEmployeeDTO, BulkImportDTO
+│   │   ├── handler.go                 # Employee CRUD, bulk import, department tree CRUD, dept heads, reviewer types
+│   │   ├── service.go                 # Employee business logic, CSV validation, hierarchy checks, dept path management
+│   │   ├── repository.go             # Interface: EmployeeRepo, DepartmentRepo (tree ops), LocationRepo, ReviewerTypeRepo, etc.
+│   │   └── dto.go                     # CreateEmployeeDTO, UpdateEmployeeDTO, BulkImportDTO, CreateDepartmentDTO
 │   │
 │   ├── rbac/                          # RBAC bounded context
 │   │   ├── handler.go                 # Role CRUD, permission assignment, employee-role management
@@ -198,6 +199,7 @@ type Employee struct {
     DesignationID      string
     GroupID            string
     ReportingManagerID *string  // nil for CXO
+    Timezone           string   // IANA timezone, default "Asia/Kolkata"
     DateOfJoining      time.Time
     Status             EmployeeStatus
     Version            int
@@ -237,11 +239,25 @@ type EmployeeRepo interface {
 }
 
 type DepartmentRepo interface {
-    List(ctx context.Context) ([]domain.Department, error)
+    ListTree(ctx context.Context) ([]domain.Department, error)          // returns full tree (with Children populated)
+    ListFlat(ctx context.Context) ([]domain.Department, error)          // returns flat list (for dropdowns)
     GetByID(ctx context.Context, id string) (*domain.Department, error)
+    GetByPath(ctx context.Context, path string) (*domain.Department, error)  // for CSV import resolution
+    GetDescendants(ctx context.Context, path string) ([]domain.Department, error)  // WHERE path LIKE 'path/%'
+    Create(ctx context.Context, dept *domain.Department) error
+    Update(ctx context.Context, dept *domain.Department) error
+    UpdatePathCascade(ctx context.Context, oldPath, newPath string) error  // update path for all descendants
+    Deactivate(ctx context.Context, id string) error  // cascade to descendants
 }
 
-// ... LocationRepo, DesignationRepo, GroupRepo, DepartmentHeadRepo
+type ReviewerTypeRepo interface {
+    List(ctx context.Context) ([]domain.ReviewerType, error)
+    GetByCode(ctx context.Context, code string) (*domain.ReviewerType, error)
+    Create(ctx context.Context, rt *domain.ReviewerType) error
+    Update(ctx context.Context, rt *domain.ReviewerType) error
+}
+
+// ... LocationRepo, DesignationRepo, GroupRepo, DepartmentHeadRepo, SystemSettingsRepo
 ```
 
 **Implementation:** Repository interfaces are implemented using sqlc-generated code in the service layer or a thin adapter. The sqlc `generated/` package provides type-safe query methods; each module's service wraps these as needed.
@@ -384,11 +400,12 @@ type CreateEmployeeRequest struct {
     EmployeeCode       string `json:"employee_code"`
     FullName           string `json:"full_name"`
     Email              string `json:"email"`
-    DepartmentID       string `json:"department_id"`
+    DepartmentID       string `json:"department_id"`       // UUID — can be any level (top-level, sub-dept, team)
     LocationID         string `json:"location_id"`
     DesignationID      string `json:"designation_id"`
     GroupID            string `json:"group_id"`
     ReportingManagerID string `json:"reporting_manager_id,omitempty"`
+    Timezone           string `json:"timezone,omitempty"`  // IANA timezone, defaults to org_timezone from system_settings
     DateOfJoining      string `json:"date_of_joining"`
 }
 
